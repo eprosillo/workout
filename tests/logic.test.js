@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { freshDb } from '../app/seed.js';
+import * as L from '../app/logic.js';
+
+const MON = new Date(2026, 11, 28, 9);
+function finished(db, id = 'A', over = {}) {
+  const a = L.startSession(db, id, MON);
+  for (const s of a.steps) while (!L.isDone(s)) s.log.push({ ...L.nextSlot(s), reps: s.reps, load: s.load });
+  return { ...a, walkMin: 10, effort: 5, pain: 1, ...over };
+}
+
+test('hip thrust is 5 lb and logged per side', () => {
+  const db = freshDb(), s = finished(db).steps.find(x => x.exId === 'hip-thrust');
+  assert.equal(s.load, 5);
+  assert.deepEqual(s.log.slice(0, 3).map(l => [l.set, l.side]), [[1, 'Left'], [1, 'Right'], [2, 'Left']]);
+});
+test('schedule: Monday A, then Friday B, then Monday A', () => {
+  const db = freshDb();
+  assert.equal(L.nextWorkout(db, MON).id, 'A');
+  db.sessions.push(finished(db));
+  assert.deepEqual([L.nextWorkout(db, MON).id, L.nextWorkout(db, MON).inDays], ['B', 4]);
+  assert.equal(L.nextWorkout(db, new Date(2027, 0, 2)).id, 'A');
+});
+test('generated routines keep every block and never conflict, for every tag', () => {
+  for (const tag of [...freshDb().profile.tagList, 'ALL']) for (let k = 0; k < 40; k++) {
+    const db = freshDb();
+    db.profile.limits = tag === 'ALL' ? [...db.profile.tagList] : [tag];
+    const base = L.current(db.templates.A);
+    base.warmup[0] = L.newItem(L.exById(db, 'cat-cow'));
+    const r = L.generateRoutine(db, base);
+    for (const b of L.BLOCKS) {
+      assert.ok(r[b].length, `${tag} ${b}`);
+      for (const i of r[b]) assert.ok(L.isSafe(L.exById(db, i.exId), db.profile), `${tag} ${i.exId}`);
+      assert.equal(new Set(r[b].map(i => i.exId)).size, r[b].length);
+    }
+    assert.equal(r.walkMin, base.walkMin);
+  }
+});
+test('generation respects equipment', () => {
+  const db = freshDb(); db.profile.equipment = [];
+  assert.ok(L.generateRoutine(db, L.current(db.templates.B)).main.every(i => L.exById(db, i.exId).equipment === 'none'));
+});
+test('swaps are safe and put the same area first', () => {
+  const db = freshDb(); db.profile.limits = ['Deep knee bend'];
+  const o = L.swapOptions(db, 'squat', ['rdl']);
+  assert.equal(o[0].area, 'Legs');
+  assert.ok(!o.some(e => ['split-squat', 'rdl', 'squat'].includes(e.id)));
+});
+test('saving appends a version and leaves the original alone', () => {
+  const db = freshDb(), t = db.templates.A, orig = JSON.stringify(t.versions[0]);
+  const d = structuredClone(L.current(t)); d.main[0].reps = 12;
+  L.saveVersion(t, d, 'Edited'); d.main[0].reps = 99;
+  assert.equal(L.current(t).main[0].reps, 12);
+  assert.equal(JSON.stringify(t.versions[0]), orig);
+});
+test('progression only after a complete, comfortable workout', () => {
+  const db = freshDb();
+  assert.equal(L.progressionFor(db, finished(db)).length, 4);
+  assert.equal(L.progressionFor(db, finished(db, 'A', { effort: 7 })).length, 0);
+  assert.equal(L.progressionFor(db, finished(db, 'A', { pain: 3 })).length, 0);
+  const s = finished(db); s.steps.find(x => x.exId === 'hip-thrust').log.pop();
+  assert.ok(!L.progressionFor(db, s).some(x => x.exId === 'hip-thrust'));
+});
+test('accepting a suggestion makes one new version with one change', () => {
+  const db = freshDb();
+  db.suggestions = L.progressionFor(db, finished(db));
+  L.acceptSuggestion(db, db.suggestions.find(s => s.exId === 'hip-thrust').id, 'load');
+  const hip = L.current(db.templates.A).main[0];
+  assert.deepEqual([hip.load, hip.reps, db.templates.A.versions.length, db.suggestions.length], [7, 10, 2, 3]);
+});
+test('CSV and backup', () => {
+  const db = freshDb(); db.sessions.push(finished(db));
+  assert.ok(L.toCsv(db).includes('Hip thrust,1,Left,10,reps,5 lb,10,5,1'));
+  assert.ok(L.checkBackup(JSON.parse(JSON.stringify(db))));
+  assert.throws(() => L.checkBackup({ schema: 1 }));
+});
+test('her routine matches what she gave', () => {
+  const db = freshDb(), show = id => L.current(db.templates[id]).main.map(i => {
+    const e = L.exById(db, i.exId); return `${e.name} ${i.sets}x${i.reps}${e.perSide ? ' side' : ''} ${L.fmtLoad(e.loadType, i.load)}`; });
+  assert.deepEqual(show('A'), ['Hip thrust 3x10 side 5 lb', 'Single-leg sit to stand 3x10 side 5 lb', 'Dead bug with band 3x12 Light band', 'Chest press 3x10 10 lb']);
+  assert.deepEqual(show('B'), ['Hip thrust 3x10 side 5 lb', 'Squat 3x8 10 lb', 'Half-kneeling windmill 3x8 side 5 lb', 'Bicep curl 3x8 7 lb']);
+  for (const id of ['A', 'B']) {
+    const v = L.current(db.templates[id]);
+    assert.equal(v.walkMin, 15);
+    for (const b of ['warmup', 'cooldown']) assert.equal(v[b].reduce((t, i) => t + i.sets * i.reps * (L.exById(db, i.exId).perSide ? 2 : 1), 0), 180);
+  }
+});
+test('loads only move between dumbbells she owns', () => {
+  assert.deepEqual([[5, 1], [7, 1], [10, 1], [7, -1], [5, -1]].map(([l, d]) => L.stepLoad('lb', l, d)), [7, 10, 10, 5, 0]);
+  const db = freshDb();
+  assert.equal(L.progressionFor(db, finished(db)).find(s => s.exId === 'chest-press').toLoad, null);
+});
