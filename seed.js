@@ -1,0 +1,93 @@
+// Everything about her routine lives in this file.
+// The first group of exercises is hers. The second group is only there as swap options.
+// The tags are a best guess: check them with her PT.
+
+export const BANDS = ['Extra light band', 'Light band', 'Medium band', 'Heavy band'];
+export const WEIGHTS = [5, 7, 10]; // dumbbells she uses, in lb
+export const AREAS = ['Glutes', 'Legs', 'Back', 'Chest', 'Shoulders', 'Arms', 'Core', 'Mobility'];
+export const TAGS = ['Deep knee bend', 'Kneeling', 'Overhead', 'Lower back load', 'Twisting', 'Wrist load', 'Single-leg balance', 'Lying face up'];
+
+// tags: what the move involves. It conflicts when the same tag is on in her profile.
+const ex = (id, name, area, equipment, loadType, load, tags = [], more = {}) =>
+  ({ id, name, area, equipment, loadType, load, tags, unit: 'reps', perSide: false, ...more });
+const side = { perSide: true };
+const hold = { unit: 'sec' };
+
+export const EXERCISES = [
+  // Hers
+  ex('hip-thrust', 'Hip thrust', 'Glutes', 'dumbbells', 'lb', 5, ['Lying face up'], side),
+  ex('single-leg-sts', 'Single-leg sit to stand', 'Legs', 'dumbbells', 'lb', 5, ['Deep knee bend', 'Single-leg balance'], side),
+  ex('dead-bug', 'Dead bug with band', 'Core', 'bands', 'band', 1, ['Lying face up']),
+  ex('chest-press', 'Chest press', 'Chest', 'dumbbells', 'lb', 10, ['Lying face up']),
+  ex('squat', 'Squat', 'Legs', 'dumbbells', 'lb', 10, ['Deep knee bend']),
+  ex('windmill', 'Half-kneeling windmill', 'Core', 'dumbbells', 'lb', 5, ['Kneeling', 'Overhead', 'Twisting'], side),
+  ex('bicep-curl', 'Bicep curl', 'Arms', 'dumbbells', 'lb', 7),
+  ex('cat-cow', 'Cat-cow', 'Mobility', 'none', 'none', 0, ['Kneeling', 'Wrist load'], hold),
+  ex('glute-bridge', 'Glute bridge', 'Mobility', 'none', 'none', 0, ['Lying face up'], hold),
+  ex('bird-dog', 'Bird dog', 'Mobility', 'none', 'none', 0, ['Kneeling', 'Wrist load'], hold),
+  ex('spine-rotation', 'Spine rotation', 'Mobility', 'none', 'none', 0, ['Twisting'], { ...side, ...hold }),
+  ex('childs-pose', 'Child’s pose', 'Mobility', 'none', 'none', 0, ['Kneeling', 'Deep knee bend'], hold),
+  ex('happy-baby', 'Happy baby', 'Mobility', 'none', 'none', 0, ['Lying face up'], hold),
+  ex('butterfly', 'Butterfly stretch', 'Mobility', 'none', 'none', 0, [], hold),
+  ex('hands-to-feet', 'Hands to feet', 'Mobility', 'none', 'none', 0, ['Lower back load'], hold),
+  // Swap options
+  ex('sit-to-stand', 'Sit to stand', 'Legs', 'none', 'none', 0),
+  ex('clamshell', 'Banded clamshell', 'Glutes', 'bands', 'band', 1, [], side),
+  ex('kickback', 'Standing band kickback', 'Glutes', 'bands', 'band', 1, ['Single-leg balance'], side),
+  ex('lateral-walk', 'Banded side step', 'Glutes', 'bands', 'band', 1, [], side),
+  ex('split-squat', 'Split squat', 'Legs', 'dumbbells', 'lb', 5, ['Deep knee bend', 'Single-leg balance'], side),
+  ex('rdl', 'Romanian deadlift', 'Legs', 'dumbbells', 'lb', 10, ['Lower back load']),
+  ex('single-leg-rdl', 'Single-leg deadlift', 'Legs', 'dumbbells', 'lb', 5, ['Lower back load', 'Single-leg balance'], side),
+  ex('band-curl', 'Seated band hamstring curl', 'Legs', 'bands', 'band', 1, [], side),
+  ex('db-row', 'One-arm dumbbell row', 'Back', 'dumbbells', 'lb', 10, ['Lower back load'], side),
+  ex('band-row', 'Seated band row', 'Back', 'bands', 'band', 1),
+  ex('pull-apart', 'Band pull-apart', 'Back', 'bands', 'band', 0),
+  ex('band-press', 'Standing band press', 'Chest', 'bands', 'band', 1),
+  ex('incline-pushup', 'Incline push-up', 'Chest', 'none', 'none', 0, ['Wrist load']),
+  ex('shoulder-press', 'Dumbbell shoulder press', 'Shoulders', 'dumbbells', 'lb', 5, ['Overhead']),
+  ex('lateral-raise', 'Lateral raise', 'Shoulders', 'dumbbells', 'lb', 5),
+  ex('external-rotation', 'Band external rotation', 'Shoulders', 'bands', 'band', 0, [], side),
+  ex('pallof', 'Band Pallof press', 'Core', 'bands', 'band', 1, [], side),
+  ex('forearm-plank', 'Forearm plank', 'Core', 'none', 'none', 0, ['Lower back load'], hold),
+  ex('march', 'March in place', 'Mobility', 'none', 'none', 0, [], hold),
+  ex('arm-circles', 'Arm circles', 'Mobility', 'none', 'none', 0),
+  ex('hip-hinge', 'Bodyweight hip hinge', 'Mobility', 'none', 'none', 0),
+  ex('hamstring-stretch', 'Seated hamstring stretch', 'Mobility', 'none', 'none', 0, [], { ...side, ...hold }),
+  ex('figure-four', 'Seated figure-four stretch', 'Mobility', 'none', 'none', 0, [], { ...side, ...hold }),
+  ex('chest-stretch', 'Doorway chest stretch', 'Mobility', 'none', 'none', 0, [], hold),
+  ex('breathing', 'Slow breathing', 'Mobility', 'none', 'none', 0, [], hold),
+];
+
+const it = (exId, sets, reps, rest = 0) =>
+  ({ exId, sets, reps, rest, load: EXERCISES.find(e => e.id === exId).load });
+// 3 minutes each.
+const warmup = () => ['cat-cow', 'glute-bridge', 'bird-dog'].map(id => it(id, 1, 60));
+const cooldown = () => ['spine-rotation', 'childs-pose', 'happy-baby', 'butterfly', 'hands-to-feet'].map(id => it(id, 1, 30));
+
+export function freshDb(now = new Date().toISOString()) {
+  const tpl = (id, name, main) => ({
+    id, name,
+    versions: [{ v: 1, createdAt: now, note: 'Original', warmup: warmup(), main, cooldown: cooldown(), walkMin: 15 }],
+  });
+  return {
+    schema: 1,
+    profile: {
+      goals: ['General fitness', 'Strength', 'Weight loss'],
+      equipment: ['bands', 'dumbbells'],
+      days: { A: 1, B: 5 },
+      targetMin: 45,
+      weights: [...WEIGHTS],
+      limits: [], // she sets these with her PT
+      tagList: [...TAGS],
+    },
+    exercises: structuredClone(EXERCISES),
+    templates: {
+      A: tpl('A', 'Workout A', [it('hip-thrust', 3, 10, 60), it('single-leg-sts', 3, 10, 60), it('dead-bug', 3, 12, 60), it('chest-press', 3, 10, 60)]),
+      B: tpl('B', 'Workout B', [it('hip-thrust', 3, 10, 60), it('squat', 3, 8, 60), it('windmill', 3, 8, 60), it('bicep-curl', 3, 8, 60)]),
+    },
+    drafts: {},
+    sessions: [],
+    suggestions: [],
+    active: null,
+  };
+}
