@@ -94,6 +94,29 @@ export function generateRoutine(db, base, rng = Math.random) {
   return out;
 }
 
+// Fits one day's workout to the minutes she has. The saved plan is not touched.
+// Warm-up and cool-down always stay whole. Short on time: ease the walk to 10,
+// drop to 2 sets (last exercise first), ease the walk to 5, then leave exercises
+// off the end. Extra time goes to the walk, so no strength work is added.
+export function fitToTime(db, ver, minutes) {
+  const out = structuredClone(ver);
+  if (!minutes) return out;
+  const over = () => estimateMinutes(db, out) - minutes;
+  const easeWalk = floor => { out.walkMin = Math.max(Math.min(out.walkMin, floor), out.walkMin - Math.max(0, over())); };
+  if (over() < 0) { out.walkMin -= over(); return out; }
+  easeWalk(10);
+  while (over() > 0) {
+    const most = Math.max(...out.main.map(i => i.sets));
+    if (most <= 2) break;
+    out.main.findLast(i => i.sets === most).sets--;
+  }
+  easeWalk(5);
+  while (over() > 0 && out.main.length > 1) out.main.pop();
+  // Dropping an exercise can overshoot, so give spare minutes back to the walk.
+  if (over() < 0) out.walkMin = Math.min(ver.walkMin, out.walkMin - over());
+  return out;
+}
+
 // Every save appends. Existing versions are never touched.
 export function saveVersion(tpl, draft, note, now = new Date().toISOString()) {
   const { warmup, main, cooldown, walkMin } = structuredClone(draft);
@@ -113,14 +136,14 @@ export function nextWorkout(db, today = new Date()) {
   return { id: 'A', date: today, inDays: 0 };
 }
 
-export function startSession(db, templateId, now = new Date()) {
-  const ver = current(db.templates[templateId]);
+export function startSession(db, templateId, now = new Date(), minutes = null) {
+  const ver = fitToTime(db, current(db.templates[templateId]), minutes);
   const steps = BLOCKS.flatMap(block => ver[block].map(i => {
     const e = exById(db, i.exId);
     return { block, exId: e.id, name: e.name, area: e.area, unit: e.unit, perSide: e.perSide, loadType: e.loadType,
       sets: i.sets, reps: i.reps, load: i.load, rest: i.rest, log: [], now: { reps: i.reps, load: i.load } };
   }));
-  return { id: uid(), templateId, version: ver.v, date: ymd(now), startedAt: now.toISOString(),
+  return { id: uid(), templateId, version: ver.v, date: ymd(now), startedAt: now.toISOString(), minutes,
     steps, i: 0, walkTarget: ver.walkMin, walk: { ms: 0, since: null }, timer: null, effort: null, pain: null };
 }
 
@@ -145,6 +168,15 @@ export function progressionFor(db, session) {
     return [{ id: uid(), templateId: session.templateId, exId: s.exId, name: s.name, unit: s.unit, loadType: s.loadType,
       fromReps: s.reps, fromLoad: s.load, toReps: s.reps + add, toLoad: up > s.load ? up : null }];
   });
+}
+
+// An uncomfortable workout clears that template's suggestions. A comfortable one
+// replaces only those for exercises she did in full, so a short day keeps the rest.
+export function updateSuggestions(db, session) {
+  const comfy = session.effort <= COMFORT.maxEffort && session.pain <= COMFORT.maxPain;
+  const main = current(db.templates[session.templateId]).main;
+  const full = session.steps.filter(s => s.log.length && s.sets === main.find(i => i.exId === s.exId)?.sets).map(s => s.exId);
+  db.suggestions = [...db.suggestions.filter(x => x.templateId !== session.templateId || (comfy && !full.includes(x.exId))), ...progressionFor(db, session)];
 }
 
 export function acceptSuggestion(db, id, kind) {

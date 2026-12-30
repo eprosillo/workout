@@ -91,3 +91,27 @@ test('loads only move between dumbbells she owns', () => {
   const db = freshDb();
   assert.equal(L.progressionFor(db, finished(db)).find(s => s.exId === 'chest-press').toLoad, null);
 });
+test('fitting to time: whole warm-up and cool-down, saved plan untouched', () => {
+  const db = freshDb();
+  for (const id of ['A', 'B']) {
+    const plan = L.current(db.templates[id]), before = JSON.stringify(plan);
+    for (let m = 15; m <= 90; m += 5) {
+      const v = L.fitToTime(db, plan, m), est = L.estimateMinutes(db, v);
+      assert.deepEqual([v.warmup, v.cooldown], [plan.warmup, plan.cooldown]);
+      assert.ok(v.main.length >= 1 && v.walkMin >= 5, `${id} ${m}`);
+      assert.ok(v.main.every(i => i.sets <= plan.main.find(p => p.exId === i.exId).sets), 'never adds sets');
+      if (m >= 20) assert.equal(est, m, `${id} ${m} got ${est}`);
+    }
+    assert.equal(JSON.stringify(plan), before);
+    assert.deepEqual(L.fitToTime(db, plan, null), plan);
+  }
+});
+test('a comfortable short day keeps earlier suggestions, a painful one clears them', () => {
+  const run = pain => {
+    const db = freshDb(); L.updateSuggestions(db, finished(db));
+    const a = L.startSession(db, 'A', MON, 20);
+    for (const s of a.steps) while (!L.isDone(s)) s.log.push({ ...L.nextSlot(s), reps: s.reps, load: s.load });
+    L.updateSuggestions(db, { ...a, effort: 4, pain }); return db.suggestions.length;
+  };
+  assert.deepEqual([run(0), run(6)], [4, 0]);
+});
