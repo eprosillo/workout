@@ -1,8 +1,8 @@
-import { freshDb, ACTIVITIES, AREAS, BANDS, CARDIO } from './seed.js';
+import { freshDb, ACTIVITIES, AREAS, BANDS, CARDIO, WALL_BANDS } from './seed.js';
 import { FIGURES, figure, hasFigure } from './figures.js';
 import * as L from './logic.js';
 
-const VERSION = 12; // keep in step with CACHE in sw.js
+const VERSION = 13; // keep in step with CACHE in sw.js
 const KEY = 'workout-v1';
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -411,7 +411,7 @@ const screens = {
     <h2>Limitations</h2><p class="soft">Turn on the ones your PT set. Exercises that conflict are left out of generated workouts and flagged in yours.</p>
     <div class="chips">${p.tagList.map(t => chip(t, p.limits.includes(t), 'limit', `data-t="${esc(t)}"`)).join('')}<button class="chip" data-act="addTag">Add another</button></div>
     <h2>Goals</h2><div class="chips">${GOALS.map(g => chip(g, p.goals.includes(g), 'goal', `data-t="${g}"`)).join('')}</div>
-    <h2>Equipment</h2><div class="chips">${chip('Bands', p.equipment.includes('bands'), 'equip', 'data-t="bands"')}${chip('Dumbbells', p.equipment.includes('dumbbells'), 'equip', 'data-t="dumbbells"')}</div>
+    <h2>Equipment</h2><div class="chips">${chip('Bands', p.equipment.includes('bands'), 'equip', 'data-t="bands"')}${chip('Wall bands', p.equipment.includes('wall'), 'equip', 'data-t="wall"')}${chip('Dumbbells', p.equipment.includes('dumbbells'), 'equip', 'data-t="dumbbells"')}</div>
     <h2>Strength days</h2><div class="card"><p>Workout A: ${strengthDays('A')}<br>Workout B: ${strengthDays('B')}</p><button class="btn quiet" data-act="wizStart">Change my week</button>
     ${stepper('Usual length', `${p.targetMin} min`, 'target')}<p class="soft small" style="margin:0">Without the walk. Used when the app generates a workout.</p></div>
     ${paceHtml()}
@@ -434,9 +434,10 @@ const screens = {
     return `<button class="link" data-act="go" data-to="library">Back</button><h1>${id === 'new' ? 'New exercise' : esc(e.name)}</h1>${hasFigure(id) ? `<div class="card" style="margin-top:14px">${howHtml(id)}</div>` : ''}
     <form id="exForm" data-id="${esc(e.id)}"><label class="field"><span>Name</span><input name="name" value="${esc(e.name)}" required maxlength="60" autocomplete="off"></label>
     <label class="field"><span>Target area</span><select name="area">${options(AREAS.map(a => [a, a]), e.area)}</select></label>
-    <label class="field"><span>Equipment</span><select name="loadType">${options([['none', 'Bodyweight'], ['lb', 'Dumbbells'], ['band', 'Band']], e.loadType)}</select></label>
+    <label class="field"><span>Equipment</span><select name="loadType">${options([['none', 'Bodyweight'], ['lb', 'Dumbbells'], ['band', 'Band'], ['wall', 'Wall band']], e.loadType)}</select></label>
     <label class="field" data-for="lb"><span>Default load in pounds</span><input name="lb" type="number" inputmode="decimal" min="0" max="500" step="any" value="${e.loadType === 'lb' ? e.load : 5}"></label>
     <label class="field" data-for="band"><span>Default band</span><select name="band">${options(BANDS.map((b, i) => [i, b]), e.loadType === 'band' ? e.load : 1)}</select></label>
+    <label class="field" data-for="wall"><span>Default wall band</span><select name="wall">${options(WALL_BANDS.map((b, i) => [i, b]), e.loadType === 'wall' ? e.load : 1)}</select></label>
     <label class="field"><span>Counted in</span><select name="unit">${options([['reps', 'Reps'], ['sec', 'Seconds']], e.unit)}</select></label>
     <label class="field"><span>Sides</span><select name="perSide">${options([['', 'Both together'], ['1', 'One side at a time']], e.perSide ? '1' : '')}</select></label>
     <h2>What it involves</h2><p class="soft">If one of these is on in your profile, this exercise counts as a conflict.</p><div class="chips">${db.profile.tagList.map(t => chip(t, e.tags.includes(t), 'exTag', `type="button" data-t="${esc(t)}"`)).join('')}</div>
@@ -715,8 +716,8 @@ document.addEventListener('submit', ev => {
   if (ev.target.id === 'exForm') {
     const type = f.get('loadType'), id = ev.target.dataset.id, name = f.get('name').trim();
     if (!name) return toast('Give the exercise a name');
-    const e = { id: id === 'new' ? L.uid() : id, name, area: f.get('area'), loadType: type, equipment: { none: 'none', lb: 'dumbbells', band: 'bands' }[type],
-      load: type === 'lb' ? Number(f.get('lb')) || 0 : type === 'band' ? +f.get('band') : 0, unit: f.get('unit'), perSide: !!f.get('perSide'),
+    const e = { id: id === 'new' ? L.uid() : id, name, area: f.get('area'), loadType: type, equipment: { none: 'none', lb: 'dumbbells', band: 'bands', wall: 'wall' }[type],
+      load: type === 'lb' ? Number(f.get('lb')) || 0 : type === 'band' || type === 'wall' ? +f.get(type) : 0, unit: f.get('unit'), perSide: !!f.get('perSide'),
       tags: [...ev.target.querySelectorAll('.chip[aria-pressed=true]')].map(b => b.dataset.t) };
     const at = db.exercises.findIndex(x => x.id === id);
     if (at < 0) db.exercises.push(e);

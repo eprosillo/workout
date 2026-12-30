@@ -108,6 +108,7 @@ dialog h2{margin-top:0;font-size:23px}
 .fig{display:block;width:100%;height:auto;fill:none;stroke-linecap:round;stroke-linejoin:round;--skin:#B9785A;--far:#8F5A42;--pants:#39427A;--pants-far:#262D57;--shirt:var(--main)}
 .f-floor{stroke:var(--line);stroke-width:2.5}
 .f-prop{fill:var(--line)}.f-post{stroke:var(--soft);stroke-width:4;opacity:.55}
+.f-wall{stroke:var(--soft);stroke-width:6;opacity:.5}.f-hook{fill:var(--ink)}
 .f-torso{stroke:var(--shirt);stroke-width:14}.f-torso.front{fill:var(--shirt);stroke-width:7}
 .f-neck{stroke:var(--skin);stroke-width:6}.f-head{fill:var(--skin)}.f-hair{fill:#4A2E22}
 .f-arm{stroke:var(--skin);stroke-width:6.5}.f-arm.far{stroke:var(--far)}

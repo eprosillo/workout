@@ -79,7 +79,7 @@ test('CSV and backup', () => {
 test('her routine matches what she gave', () => {
   const db = freshDb(), show = id => L.current(db.templates[id]).main.map(i => {
     const e = L.exById(db, i.exId); return `${e.name} ${i.sets}x${i.reps}${e.perSide ? ' side' : ''} ${L.fmtLoad(e.loadType, i.load)}`; });
-  assert.deepEqual(show('A'), ['Hip thrust 3x10 side 5 lb', 'Single-leg sit to stand 3x10 side 5 lb', 'Dead bug with band 3x12 Light band', 'Chest press 3x10 10 lb']);
+  assert.deepEqual(show('A'), ['Hip thrust 3x10 side 5 lb', 'Single-leg sit to stand 3x10 side 5 lb', 'Dead bug with wall band 3x12 Light wall band', 'Chest press 3x10 10 lb']);
   assert.deepEqual(show('B'), ['Hip thrust 3x10 side 5 lb', 'Squat 3x8 10 lb', 'Half-kneeling windmill 3x8 side 5 lb', 'Bicep curl 3x8 7 lb']);
   for (const id of ['A', 'B']) {
     const v = L.current(db.templates[id]);
@@ -212,7 +212,7 @@ test('pain list counts, clears after a pain-free day, and exports', () => {
   assert.deepEqual(L.painList(db).map(r => [r.exId, r.hurt, r.done, r.last, r.latest]),
     [['hip-thrust', 2, 3, '2026-12-21', false], ['dead-bug', 1, 2, '2026-12-21', true]]);
   const csv = L.toCsv(db);
-  assert.ok(csv.includes('Dead bug with band,1,,12,reps,Light band,10,5,3,yes'));
+  assert.ok(csv.includes('Dead bug with wall band,1,,12,reps,Light wall band,10,5,3,yes'));
   assert.equal(new Set(csv.split('\n').map(r => r.split(',').length)).size, 1);
 });
 
@@ -372,4 +372,21 @@ test('every main exercise and swap option has a sketch with two poses and two cu
     for (const sq of [true, false]) for (const n of [0, 1]) assert.doesNotMatch(figure(id, n, sq), /NaN|undefined|Infinity/, id);
   }
   assert.deepEqual(Object.keys(FIGURES).filter(id => !ids.includes(id)), []);
+});
+test('version 12 bands become wall bands once, keeping loads, history and her own changes', () => {
+  const db = freshDb(), old = { 'dead-bug': 'Dead bug with band', pallof: 'My Pallof', 'band-press': 'Standing band press' };
+  delete db.wallBands; db.profile.equipment = ['bands', 'dumbbells'];
+  db.exercises = db.exercises.filter(e => !e.id.startsWith('wall-') && e.id !== 'external-rotation');
+  for (const [id, name] of Object.entries(old)) Object.assign(L.exById(db, id), { name, loadType: 'band', equipment: 'bands' });
+  L.exById(db, 'band-press').loadType = 'lb';
+  L.current(db.templates.A).main[2].load = 2;
+  db.sessions.push(finished(db)); db.active = L.startSession(db, 'A');
+  L.upgrade(db);
+  const bug = L.exById(db, 'dead-bug');
+  assert.deepEqual([bug.name, bug.loadType, L.fmtLoad(bug.loadType, L.current(db.templates.A).main[2].load)], ['Dead bug with wall band', 'wall', 'Medium wall band']);
+  assert.deepEqual([L.exById(db, 'pallof').name, L.exById(db, 'band-press').loadType, L.exById(db, 'external-rotation')], ['My Pallof', 'lb', undefined]);
+  assert.deepEqual([db.sessions[0], db.active].map(s => s.steps.find(x => x.exId === 'dead-bug').loadType), ['band', 'wall']);
+  assert.equal(db.exercises.filter(e => e.id.startsWith('wall-')).length, 11);
+  db.exercises = db.exercises.filter(e => e.id !== 'wall-row'); L.upgrade(db);
+  assert.equal(L.exById(db, 'wall-row'), undefined);
 });
