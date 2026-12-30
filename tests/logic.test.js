@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { freshDb } from '../app/seed.js';
 import * as L from '../app/logic.js';
+import { readFileSync } from 'node:fs';
 
 const MON = new Date(2026, 11, 28, 9);
 function finished(db, id = 'A', over = {}) {
@@ -182,4 +183,8 @@ test('an installed app gets the corrected rest once, as a new version', () => {
   L.correctRest(db); L.correctRest(db);
   assert.deepEqual(L.current(db.templates.A).main.map(i => i.rest), [20, 90, 20, 20]);
   assert.deepEqual([db.templates.A.versions.length, db.templates.A.versions[0].main[0].rest], [2, 60]);
+});
+test('the app and its offline copy have the same version number', () => {
+  const read = f => readFileSync(new URL(`../app/${f}`, import.meta.url), 'utf8');
+  assert.equal(read('app.js').match(/VERSION = (\d+)/)[1], read('sw.js').match(/workout-(\d+)'/)[1]);
 });

@@ -11,4 +11,4 @@ To install it on a phone, host the `app/` folder at any https address, open it i
 and choose Share, then Add to Home Screen. Use it from the icon: on iPhone, the icon
 and the Safari tab keep separate data.
 
-After changing files in `app/`, bump `CACHE` in `app/sw.js`.
+On every release, bump `CACHE` in `app/sw.js` and `VERSION` in `app/app.js` to the same number.
