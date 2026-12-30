@@ -1,5 +1,5 @@
 // Pure rules: no DOM and no storage, so they can be tested in Node.
-import { BANDS, REST, WEIGHTS } from './seed.js';
+import { BANDS, EXERCISES, REST, WALL_BANDS, WEIGHTS } from './seed.js';
 
 export const BLOCKS = ['warmup', 'main', 'cooldown'];
 export const COMFORT = { maxEffort: 6, maxPain: 2 };
@@ -19,6 +19,7 @@ export const isSafe = (ex, profile) => !ex.archived && hasEquipment(ex, profile)
 export function fmtLoad(type, load) {
   if (type === 'lb') return `${load} lb`;
   if (type === 'band') return BANDS[load] ?? BANDS[0];
+  if (type === 'wall') return WALL_BANDS[load] ?? WALL_BANDS[0];
   return 'Bodyweight';
 }
 // Dumbbells move to the next weight she owns, or stay put if there isn't one.
@@ -28,7 +29,7 @@ export function stepLoad(type, load, dir, weights = WEIGHTS) {
     const up = weights.filter(w => w > load);
     return up.length ? Math.min(...up) : load;
   }
-  if (type === 'band') return Math.min(BANDS.length - 1, Math.max(0, load + dir));
+  if (type === 'band' || type === 'wall') return Math.min(BANDS.length - 1, Math.max(0, load + dir));
   return 0;
 }
 
@@ -308,8 +309,23 @@ export function toggleSkip(db, id, date) {
   if (!db.skips[date].length) delete db.skips[date];
 }
 // Adds what newer versions need to data saved by older ones.
+// Wall bands used to be plain bands. Finished workouts keep the label they were saved with.
+const WAS_BAND = { 'dead-bug': 'Dead bug with band', 'band-curl': 'Seated band hamstring curl', 'band-press': 'Standing band press', 'external-rotation': 'Band external rotation', pallof: 'Band Pallof press' };
+function addWallBands(db) {
+  if (db.wallBands) return;
+  db.wallBands = true;
+  if (!db.profile.equipment.includes('wall')) db.profile.equipment.push('wall');
+  for (const e of EXERCISES.filter(e => e.loadType === 'wall')) {
+    const mine = exById(db, e.id);
+    if (!mine) { if (!WAS_BAND[e.id]) db.exercises.push(structuredClone(e)); continue; }
+    if (mine.loadType !== 'band') continue; // she changed it herself
+    const name = mine.name === WAS_BAND[e.id] ? e.name : mine.name;
+    Object.assign(mine, { name, loadType: 'wall', equipment: 'wall' });
+    for (const x of [...(db.active?.steps ?? []), ...(db.past?.steps ?? []), ...db.suggestions]) if (x.exId === e.id) Object.assign(x, { name, loadType: 'wall' });
+  }
+}
 export function upgrade(db, today = ymd(new Date())) {
-  correctRest(db);
+  correctRest(db); addWallBands(db);
   db.schedule ??= [{ from: '2000-01-01', days: { A: [db.profile.days.A].flat(), B: [db.profile.days.B].flat() } }];
   delete db.profile.days;
   db.since ??= today; db.plan ??= []; db.activities ??= []; db.notes ??= {}; db.skips ??= {};

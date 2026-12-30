@@ -3,6 +3,8 @@
 // The tags are a best guess: check them with her PT.
 
 export const BANDS = ['Extra light band', 'Light band', 'Medium band', 'Heavy band'];
+// Tubes with handles that clip to a hook on the wall. Same steps as BANDS, so loads carry over.
+export const WALL_BANDS = ['Extra light wall band', 'Light wall band', 'Medium wall band', 'Heavy wall band'];
 export const WEIGHTS = [5, 7, 10]; // dumbbells she uses, in lb
 // Her Monday took 20 min without the walk, which leaves about 20 sec after each set.
 export const REST = 20;
@@ -21,7 +23,7 @@ export const EXERCISES = [
   // Hers
   ex('hip-thrust', 'Hip thrust', 'Glutes', 'dumbbells', 'lb', 5, ['Lying face up'], side),
   ex('single-leg-sts', 'Single-leg sit to stand', 'Legs', 'dumbbells', 'lb', 5, ['Deep knee bend', 'Single-leg balance'], side),
-  ex('dead-bug', 'Dead bug with band', 'Core', 'bands', 'band', 1, ['Lying face up']),
+  ex('dead-bug', 'Dead bug with wall band', 'Core', 'wall', 'wall', 1, ['Lying face up']),
   ex('chest-press', 'Chest press', 'Chest', 'dumbbells', 'lb', 10, ['Lying face up']),
   ex('squat', 'Squat', 'Legs', 'dumbbells', 'lb', 10, ['Deep knee bend']),
   ex('windmill', 'Half-kneeling windmill', 'Core', 'dumbbells', 'lb', 5, ['Kneeling', 'Overhead', 'Twisting'], side),
@@ -42,17 +44,28 @@ export const EXERCISES = [
   ex('split-squat', 'Split squat', 'Legs', 'dumbbells', 'lb', 5, ['Deep knee bend', 'Single-leg balance'], side),
   ex('rdl', 'Romanian deadlift', 'Legs', 'dumbbells', 'lb', 10, ['Lower back load']),
   ex('single-leg-rdl', 'Single-leg deadlift', 'Legs', 'dumbbells', 'lb', 5, ['Lower back load', 'Single-leg balance'], side),
-  ex('band-curl', 'Seated band hamstring curl', 'Legs', 'bands', 'band', 1, [], side),
+  ex('band-curl', 'Seated wall band hamstring curl', 'Legs', 'wall', 'wall', 1, [], side),
   ex('db-row', 'One-arm dumbbell row', 'Back', 'dumbbells', 'lb', 10, ['Lower back load'], side),
   ex('band-row', 'Seated band row', 'Back', 'bands', 'band', 1),
   ex('pull-apart', 'Band pull-apart', 'Back', 'bands', 'band', 0),
-  ex('band-press', 'Standing band press', 'Chest', 'bands', 'band', 1),
+  ex('band-press', 'Wall band chest press', 'Chest', 'wall', 'wall', 1),
   ex('incline-pushup', 'Incline push-up', 'Chest', 'none', 'none', 0, ['Wrist load']),
   ex('shoulder-press', 'Dumbbell shoulder press', 'Shoulders', 'dumbbells', 'lb', 5, ['Overhead']),
   ex('lateral-raise', 'Lateral raise', 'Shoulders', 'dumbbells', 'lb', 5),
-  ex('external-rotation', 'Band external rotation', 'Shoulders', 'bands', 'band', 0, [], side),
-  ex('pallof', 'Band Pallof press', 'Core', 'bands', 'band', 1, [], side),
+  ex('external-rotation', 'Wall band external rotation', 'Shoulders', 'wall', 'wall', 0, [], side),
+  ex('pallof', 'Wall band Pallof press', 'Core', 'wall', 'wall', 1, [], side),
   ex('forearm-plank', 'Forearm plank', 'Core', 'none', 'none', 0, ['Lower back load'], hold),
+  ex('wall-row', 'Wall band row', 'Back', 'wall', 'wall', 1),
+  ex('wall-pulldown', 'Wall band straight-arm pulldown', 'Back', 'wall', 'wall', 1),
+  ex('wall-face-pull', 'Wall band face pull', 'Shoulders', 'wall', 'wall', 0),
+  ex('wall-internal-rotation', 'Wall band internal rotation', 'Shoulders', 'wall', 'wall', 0, [], side),
+  ex('wall-triceps', 'Wall band triceps pressdown', 'Arms', 'wall', 'wall', 1),
+  ex('wall-curl', 'Wall band bicep curl', 'Arms', 'wall', 'wall', 1),
+  ex('wall-squat-row', 'Wall band squat and row', 'Legs', 'wall', 'wall', 1, ['Deep knee bend']),
+  ex('wall-pull-through', 'Wall band pull-through', 'Glutes', 'wall', 'wall', 1, ['Lower back load']),
+  ex('wall-kickback', 'Wall band kickback', 'Glutes', 'wall', 'wall', 1, ['Single-leg balance'], side),
+  ex('wall-abduction', 'Wall band side leg raise', 'Glutes', 'wall', 'wall', 1, ['Single-leg balance'], side),
+  ex('wall-woodchop', 'Wall band woodchop', 'Core', 'wall', 'wall', 1, ['Twisting'], side),
   ex('march', 'March in place', 'Mobility', 'none', 'none', 0, [], hold),
   ex('arm-circles', 'Arm circles', 'Mobility', 'none', 'none', 0),
   ex('hip-hinge', 'Bodyweight hip hinge', 'Mobility', 'none', 'none', 0),
@@ -78,9 +91,10 @@ export function freshDb(now = new Date().toISOString()) {
   return {
     schema: 1,
     restChecked: true,
+    wallBands: true,
     profile: {
       goals: ['General fitness', 'Strength', 'Weight loss'],
-      equipment: ['bands', 'dumbbells'],
+      equipment: ['bands', 'wall', 'dumbbells'],
       targetMin: 20,
       weights: [...WEIGHTS],
       limits: [], // she sets these with her PT
