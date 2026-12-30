@@ -1,6 +1,7 @@
 import { freshDb, AREAS, BANDS } from './seed.js';
 import * as L from './logic.js';
 
+const VERSION = 6; // keep in step with CACHE in sw.js
 const KEY = 'workout-v1';
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -221,7 +222,7 @@ const screens = {
     <h2>Dumbbells</h2><p class="soft">Load changes move between these weights.</p><div class="chips">${p.weights.map(w => `<button class="chip" data-act="dropWeight" data-w="${esc(w)}" aria-label="Remove ${esc(w)} lb">${esc(w)} lb ×</button>`).join('')}<button class="chip" data-act="addWeight">Add a weight</button></div>
     <h2>Exercises</h2><button class="btn quiet" data-act="go" data-to="library">Open exercise library</button>
     <h2>Your data</h2><p class="soft">Everything stays on this phone. Export a backup now and then, because deleting the app deletes its data.</p>
-    <div class="stack"><button class="btn quiet" data-act="exportJson">Export backup</button><button class="btn quiet" data-act="exportCsv">Export workouts as a spreadsheet</button><button class="btn quiet" data-act="importPick">Import backup</button></div>`;
+    <div class="stack"><button class="btn quiet" data-act="exportJson">Export backup</button><button class="btn quiet" data-act="exportCsv">Export workouts as a spreadsheet</button><button class="btn quiet" data-act="importPick">Import backup</button></div><p class="soft small" style="margin-top:24px">App version ${VERSION}. Updates install by themselves when you’re online.</p>`;
   },
 
   library() {
@@ -447,5 +448,18 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { if
 addEventListener('hashchange', () => { if ($('#sheet').open) closeSheet(); render(true); syncForm(); });
 
 navigator.storage?.persist?.();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// Updates: look for a new version on opening and on coming back to the app, then
+// reload into it. Never during a workout or while something is being filled in.
+let updateReady = false;
+function applyUpdate() {
+  if (updateReady && !['session', 'exercise'].includes(route()[0]) && !$('#sheet').open) { updateReady = false; location.reload(); }
+}
+if ('serviceWorker' in navigator) {
+  const sw = navigator.serviceWorker, hadOne = !!sw.controller;
+  sw.addEventListener('controllerchange', () => { if (hadOne) { updateReady = true; applyUpdate(); } });
+  sw.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { applyUpdate(); reg.update().catch(() => {}); } });
+  }).catch(() => {});
+  addEventListener('hashchange', applyUpdate);
+}
 save(); render(true); syncForm();
