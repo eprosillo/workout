@@ -205,7 +205,21 @@ export function weekOf(date) { // Monday to Sunday
   const mon = addDays(date, -((dayOf(date) + 6) % 7));
   return Array.from({ length: 7 }, (_, i) => addDays(mon, i));
 }
-const doneInWeek = (db, id, date) => { const w = weekOf(date); return db.sessions.find(s => s.templateId === id && s.date >= w[0] && s.date <= w[6]); };
+export const mondayFirst = (a, b) => (a + 6) % 7 - (b + 6) % 7;
+// Strength days in force on a date. Changing them never rewrites earlier weeks.
+export const daysOn = (db, date) => db.schedule.findLast(e => e.from <= date)?.days ?? db.schedule[0].days;
+
+// The week's scheduled strength workouts, each matched to what she did: first on
+// the day itself, then (moved) by the same workout done on another day that week.
+export function strengthWeek(db, date) {
+  const week = weekOf(date);
+  const slots = week.flatMap(d => ['A', 'B'].filter(id => daysOn(db, d)[id].includes(dayOf(d))).map(id => ({ id, date: d, skipped: isSkipped(db, id, d) })));
+  const left = db.sessions.filter(s => s.date >= week[0] && s.date <= week[6]).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  const take = (slot, ok) => { const n = left.findIndex(s => s.templateId === slot.id && ok(s)); return n < 0 ? null : left.splice(n, 1)[0]; };
+  for (const x of slots) x.session = take(x, s => s.date === x.date);
+  for (const x of slots) if (!x.session && !x.skipped && (x.session = take(x, () => true))) x.moved = true;
+  return slots;
+}
 const isSkipped = (db, id, date) => !!db.skips?.[date]?.includes(id);
 
 // Whole workout including its walk. Falls back to the expected time if it wasn't timed.
@@ -221,12 +235,9 @@ export function dayItems(db, date, today = ymd(new Date())) {
   const sessions = db.sessions.filter(s => s.date === date), logs = db.activities.filter(a => a.date === date);
   const open = id => isSkipped(db, id, date) ? 'skipped' : date < today ? 'missed' : 'planned';
   const planned = [];
-  for (const id of ['A', 'B']) {
-    if (db.profile.days[id] !== dayOf(date)) continue;
-    const n = sessions.findIndex(s => s.templateId === id);
-    if (n >= 0) { planned.push({ kind: 'strength', id, status: 'done', session: sessions.splice(n, 1)[0] }); continue; }
-    const other = doneInWeek(db, id, date);
-    if (other) planned.push({ kind: 'strength', id, status: 'moved', session: other });
+  for (const { id, session, moved } of strengthWeek(db, date).filter(x => x.date === date)) {
+    if (session && !moved) { planned.push({ kind: 'strength', id, status: 'done', session }); sessions.splice(sessions.indexOf(session), 1); }
+    else if (session) planned.push({ kind: 'strength', id, status: 'moved', session });
     else if (date >= db.since || isSkipped(db, id, date)) planned.push({ kind: 'strength', id, status: open(id) });
   }
   for (const p of db.plan) {
@@ -251,7 +262,7 @@ export function weekSummary(db, date, today) {
 // Ends a plan from `date` on. Earlier weeks keep it.
 export function removePlan(db, id, date) {
   const p = db.plan.find(x => x.id === id);
-  if (!p) return;
+  if (!p || (p.to && p.to < date)) return;
   if (p.date || p.from >= date) db.plan = db.plan.filter(x => x.id !== id);
   else p.to = addDays(date, -1);
 }
@@ -260,6 +271,32 @@ export function savePlan(db, { id, type, min, date, repeat }, today = ymd(new Da
   if (id) removePlan(db, id, start);
   db.plan.push(repeat ? { id: uid(), type, min, day: dayOf(date), from: start } : { id: uid(), type, min, date });
 }
+/* ---------- planning a whole week ---------- */
+// Sensible days for n strength workouts, with rest between where possible.
+export const spreadStrength = n => [[], [1], [1, 4], [1, 3, 5], [1, 2, 4, 5], [1, 2, 3, 5, 6]][n] ?? [1, 2, 3, 4, 5, 6, 0].slice(0, n);
+// Days for n cardio sessions: spread over the days without strength, then shared days.
+export function spreadCardio(n, strength) {
+  const all = [1, 2, 3, 4, 5, 6, 0], free = all.filter(d => !strength.includes(d));
+  if (n >= free.length) return [...free, ...all.filter(d => strength.includes(d))].slice(0, n).sort(mondayFirst);
+  return Array.from({ length: n }, (_, i) => free[Math.floor((i + .5) * free.length / n)]);
+}
+// Workouts alternate A, B, A... from Monday.
+export function assignStrength(days) {
+  const out = { A: [], B: [] };
+  [...days].sort(mondayFirst).forEach((d, i) => out[i % 2 ? 'B' : 'A'].push(d));
+  return out;
+}
+export function weekAdvice(strength, active) {
+  return { backToBack: strength.filter(d => strength.includes((d + 1) % 7)).sort(mondayFirst), restDays: 7 - new Set([...strength, ...active]).size };
+}
+// Replaces the repeating week from `start` on. One-off plans, skips, logs and
+// earlier weeks stay as they are.
+export function applyWeek(db, { start, strength, activities }) {
+  db.schedule = [...db.schedule.filter(e => e.from < start), { from: start, days: assignStrength(strength) }];
+  for (const p of db.plan.filter(p => !p.date)) removePlan(db, p.id, start);
+  for (const { day, type, min } of activities) db.plan.push({ id: uid(), type, min, day, from: start });
+}
+
 export function saveActivity(db, { id, type, min, distance, effort, pain, date }) {
   const a = { id: id || uid(), type, min, distance: distance || null, effort: effort ?? null, pain: pain ?? null, date };
   const n = db.activities.findIndex(x => x.id === id);
@@ -273,17 +310,18 @@ export function toggleSkip(db, id, date) {
 // Adds what newer versions need to data saved by older ones.
 export function upgrade(db, today = ymd(new Date())) {
   correctRest(db);
+  db.schedule ??= [{ from: '2000-01-01', days: { A: [db.profile.days.A].flat(), B: [db.profile.days.B].flat() } }];
+  delete db.profile.days;
   db.since ??= today; db.plan ??= []; db.activities ??= []; db.notes ??= {}; db.skips ??= {};
 }
 
 export function nextWorkout(db, today = new Date()) {
   for (let off = 0; off <= 14; off++) {
     const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + off);
-    for (const id of ['A', 'B']) {
-      if (db.profile.days[id] === d.getDay() && !doneInWeek(db, id, ymd(d)) && !isSkipped(db, id, ymd(d))) return { id, date: d, inDays: off };
-    }
+    const slot = strengthWeek(db, ymd(d)).find(x => x.date === ymd(d) && !x.session && !x.skipped);
+    if (slot) return { id: slot.id, date: d, inDays: off };
   }
-  return { id: 'A', date: today, inDays: 0 };
+  return null; // no strength days planned
 }
 
 export function startSession(db, templateId, now = new Date(), minutes = null) {
@@ -380,7 +418,7 @@ export function startPast(db, templateId, today = new Date()) {
   let date = ymd(today); // the latest scheduled day not logged yet, else today
   for (let off = 0; off < 7; off++) {
     const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - off);
-    if (d.getDay() === db.profile.days[templateId] && !db.sessions.some(s => s.templateId === templateId && s.date === ymd(d))) { date = ymd(d); break; }
+    if (daysOn(db, ymd(d))[templateId].includes(d.getDay()) && !db.sessions.some(s => s.templateId === templateId && s.date === ymd(d))) { date = ymd(d); break; }
   }
   const { steps, version, walkTarget } = startSession(db, templateId, today);
   return { made: ymd(today), templateId, version, date, tookMin: null, walkMin: walkTarget, effort: null, pain: null,
