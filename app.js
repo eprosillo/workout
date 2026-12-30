@@ -1,7 +1,7 @@
 import { freshDb, AREAS, BANDS } from './seed.js';
 import * as L from './logic.js';
 
-const VERSION = 6; // keep in step with CACHE in sw.js
+const VERSION = 7; // keep in step with CACHE in sw.js
 const KEY = 'workout-v1';
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -69,10 +69,11 @@ function render(top = false) {
 }
 
 /* ---------- screens ---------- */
-function planHtml(ver) {
+const hurtLast = exId => L.painList(db).some(r => r.exId === exId && r.latest);
+function planHtml(ver, today = false) {
   return L.BLOCKS.map(b => `<section class="block" style="--c:var(--${b})"><h3>${BLOCK[b]}</h3><ul>${ver[b].map(i => {
     const e = L.exById(db, i.exId), bad = L.conflicts(e, db.profile);
-    return `<li><span>${esc(e.name)}${bad.length ? `<br><span class="bad">Conflicts: ${esc(bad.join(', '))}</span>` : ''}</span><span>${dose(i, e)}${e.loadType !== 'none' ? `<br>${L.fmtLoad(e.loadType, i.load)}` : ''}</span></li>`;
+    return `<li><span>${esc(e.name)}${bad.length ? `<br><span class="bad">Conflicts: ${esc(bad.join(', '))}</span>` : ''}${today && hurtLast(i.exId) ? '<br><span class="bad">Hurt last time</span>' : ''}</span><span>${dose(i, e)}${e.loadType !== 'none' ? `<br>${L.fmtLoad(e.loadType, i.load)}` : ''}</span></li>`;
   }).join('')}</ul></section>`).join('') + `<section class="block" style="--c:var(--walk)"><h3>Walk</h3><ul><li><span>Timed walk</span><span>${ver.walkMin} min</span></li></ul></section>`;
 }
 const conflictCount = ver => L.BLOCKS.flatMap(b => ver[b]).filter(i => L.conflicts(L.exById(db, i.exId), db.profile).length).length;
@@ -111,6 +112,13 @@ function timeHtml(plan, ver, min) {
     ${changes.length ? `<ul class="soft small">${changes.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}${min ? '<p class="soft small">Just for today. Your walk and saved plan stay the same.</p>' : ''}${L.pace(db).main.n >= 2 ? '<p class="soft small">Times are based on your recent workouts.</p>' : ''}</div>`;
 }
 
+function whatHurtHtml(a) {
+  const done = a.steps.map((s, i) => ({ s, i })).filter(x => x.s.log.length || x.s.hurt), any = done.some(x => x.s.hurt);
+  if (!done.length || !(a.pain > 0 || any)) return '';
+  return `<h2 id="wh">What hurt?</h2><div class="chips" role="group" aria-labelledby="wh">${done.map(({ s, i }) => chip(s.name, !!s.hurt, 'hurt', `data-i="${i}"`)).join('')}</div>
+    <p class="soft small" style="margin-top:10px">${any ? 'The app won’t suggest more for these until you do them without pain.' : 'Tap any that hurt. Leave it blank if you’re not sure.'}</p>`;
+}
+
 const screens = {
   today() {
     const n = L.nextWorkout(db), tpl = db.templates[n.id], plan = L.current(tpl), min = todayMin(), ver = L.planFor(db, n.id, min), other = n.id === 'A' ? 'B' : 'A';
@@ -121,7 +129,7 @@ const screens = {
       : `${bad ? `<div class="note warn"><p>${bad} ${bad === 1 ? 'exercise conflicts' : 'exercises conflict'} with your limitation tags.</p><button class="link" data-act="go" data-to="edit/${n.id}">Choose swaps</button></div>` : ''}
       ${timeHtml(plan, ver, min)}<button class="btn big" data-act="start" data-id="${n.id}">Start</button>`}
     ${suggestionsHtml()}
-    <h2>What’s in it</h2>${planHtml(ver)}
+    <h2>What’s in it</h2>${planHtml(ver, true)}
     ${a ? '' : `<p style="margin-top:24px"><button class="btn quiet" data-act="start" data-id="${other}">Start ${esc(db.templates[other].name)} instead</button></p>`}`;
   },
 
@@ -141,13 +149,14 @@ const screens = {
       return `${top(`${BLOCK[s.block]}, ${a.i + 1} of ${a.steps.length}`)}
       <h1>${esc(s.name)}</h1><p class="soft">Goal: ${dose(s, s)}${s.loadType !== 'none' ? `, ${L.fmtLoad(s.loadType, s.load)}` : ''}</p>
       <p class="count">${done ? 'All sets done' : `Set ${slot.set} of ${s.sets}${slot.side ? `, ${slot.side.toLowerCase()} side` : ''}`}</p>
+      ${hurtLast(s.exId) && !s.hurt ? '<p class="note warn">This hurt last time. Skip it if it hurts again.</p>' : ''}
       <div class="dots" style="${c}" aria-hidden="true">${Array.from({ length: L.slots(s) }, (_, i) => `<i class="${i < s.log.length ? 'on' : ''}"></i>`).join('')}</div>
       ${a.timer ? `<div class="timer"><div>${a.timer.kind === 'rest' ? 'Rest' : 'Hold'}</div><div class="clock" data-clock="timer"></div><button class="link" data-act="skipTimer">${a.timer.kind === 'rest' ? 'Skip rest' : 'Stop'}</button></div>` : ''}
       ${done ? '' : stepper(s.unit === 'sec' ? 'Seconds' : 'Reps', s.now.reps, 'nowReps') + (s.loadType === 'none' ? '' : stepper('Load', L.fmtLoad(s.loadType, s.now.load), 'nowLoad'))
         + (s.unit === 'sec' && !a.timer ? `<button class="btn quiet" data-act="hold">Start ${s.now.reps} sec timer</button>` : '')}
       <div class="grow"></div><div class="stack" style="margin-top:18px">
       ${done ? `<button class="btn big" data-act="stepBy" data-dir="1">Next: ${esc(next)}</button>` : `<button class="btn big" data-act="setDone">Done</button>`}
-      ${s.log.length ? `<button class="btn quiet" data-act="undoSet">Undo last set</button>` : ''}
+      <div class="row">${s.log.length ? `<button class="btn quiet" data-act="undoSet">Undo last set</button>` : ''}<button class="btn ${s.hurt ? 'danger' : 'quiet'}" data-act="hurt" data-i="${a.i}" aria-pressed="${!!s.hurt}">${s.hurt ? 'Marked: hurts' : 'This hurts'}</button></div>
       <div class="row">${back}${done ? '' : `<button class="btn quiet" data-act="stepBy" data-dir="1">Skip</button>`}</div></div>`;
     }
     if (a.i === a.steps.length) {
@@ -161,7 +170,8 @@ const screens = {
     return `${top('Finish')}<h1>How did it go?</h1>
       <h2 id="ef">Effort</h2><div class="scale five" role="group" aria-labelledby="ef">${scale(1, 10, a.effort, 'effort')}</div><div class="ends"><span>Very easy</span><span>All I had</span></div>
       <h2 id="pa">Pain</h2><div class="scale" role="group" aria-labelledby="pa">${scale(0, 10, a.pain, 'pain')}</div><div class="ends"><span>None</span><span>Worst</span></div>
-      ${a.pain >= 4 ? `<p class="note warn">Consider telling your PT about this before your next workout.</p>` : ''}
+      ${whatHurtHtml(a)}
+      ${a.pain >= L.PAIN_STOP ? `<p class="note warn">Consider telling your PT about this before your next workout.</p>` : ''}
       <div class="grow"></div><div class="stack" style="margin-top:22px"><button class="btn big" data-act="finish" ${a.effort == null || a.pain == null ? 'disabled' : ''}>Save workout</button>
       ${a.effort == null || a.pain == null ? '<p class="soft small" style="text-align:center">Pick an effort and a pain score to save.</p>' : ''}${back}</div>`;
   },
@@ -193,10 +203,11 @@ const screens = {
   },
 
   history() {
-    const ss = [...db.sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt)), prog = L.progressList(db);
+    const ss = [...db.sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt)), prog = L.progressList(db), pains = L.painList(db);
     const pt = p => `${amount(p.reps, p.unit)}${p.loadType !== 'none' ? `, ${L.fmtLoad(p.loadType, p.load)}` : ''}`;
     if (!ss.length) return `<h1>History</h1><p class="soft">Finished workouts will show up here with your pain scores and progress.</p><button class="btn" data-act="go" data-to="today">Go to today’s workout</button>`;
     return `<h1>History</h1><h2>Workouts</h2><ul class="list">${ss.map(s => `<li><button data-act="go" data-to="log/${esc(s.id)}"><span><b>${niceDate(s.date)}</b><small>${esc(db.templates[s.templateId].name)}, ${s.walkMin} min walk</small></span><span class="end">Pain ${s.pain}<br>Effort ${s.effort}</span></button></li>`).join('')}</ul>
+    ${pains.length ? `<h2>Pain by exercise</h2><p class="soft small">Worth showing your PT.</p><ul class="list">${pains.map(r => `<li><div><span><b>${esc(r.name)}</b><small>Last hurt ${niceDate(r.last)}</small></span><span class="end">Hurt ${r.hurt} of ${r.done} ${r.done === 1 ? 'time' : 'times'}${r.latest ? '' : '<br>Fine last time'}</span></div></li>`).join('')}</ul>` : ''}
     ${prog.length ? `<h2>Progress</h2><p class="soft small">Your best set, first time and latest.</p><ul class="list">${prog.map(p => `<li><div><span><b>${esc(p.name)}</b><small>${p.count} ${p.count === 1 ? 'workout' : 'workouts'}</small></span><span class="end">${p.count > 1 ? `${pt(p.first)}<br><b style="color:var(--ink)">${pt(p.last)}</b>` : pt(p.last)}</span></div></li>`).join('')}</ul>` : ''}`;
   },
 
@@ -205,7 +216,7 @@ const screens = {
     const t = L.timing(s), took = t && Math.round((t.main.real + t.fixed.real) / 60);
     return `<button class="link" data-act="go" data-to="history">Back</button><h1>${niceDate(s.date)}</h1><p class="soft">${esc(db.templates[s.templateId].name)}, version ${s.version}${s.minutes ? `, fitted to ${s.minutes} min` : ''}</p>
     <ul class="list"><li><div><span>Pain</span><b>${s.pain} of 10</b></div></li><li><div><span>Effort</span><b>${s.effort} of 10</b></div></li>${took ? `<li><div><span>Workout time</span><b>${took} min</b></div></li>` : ''}<li><div><span>Walk</span><b>${s.walkMin} min</b></div></li></ul>
-    ${L.BLOCKS.map(b => `<section class="block" style="--c:var(--${b})"><h3>${BLOCK[b]}</h3><ul>${s.steps.filter(x => x.block === b).map(x => `<li><span>${esc(x.name)}</span><span>${x.log.length ? x.log.map(l => `${l.side ? `${l.set} ${l.side.toLowerCase()}: ` : ''}${amount(l.reps, x.unit)}${x.loadType !== 'none' ? `, ${L.fmtLoad(x.loadType, l.load)}` : ''}`).join('<br>') : 'Skipped'}</span></li>`).join('')}</ul></section>`).join('')}
+    ${L.BLOCKS.map(b => `<section class="block" style="--c:var(--${b})"><h3>${BLOCK[b]}</h3><ul>${s.steps.filter(x => x.block === b).map(x => `<li><span>${esc(x.name)}${x.hurt ? '<br><span class="bad">Hurt</span>' : ''}</span><span>${x.log.length ? x.log.map(l => `${l.side ? `${l.set} ${l.side.toLowerCase()}: ` : ''}${amount(l.reps, x.unit)}${x.loadType !== 'none' ? `, ${L.fmtLoad(x.loadType, l.load)}` : ''}`).join('<br>') : 'Skipped'}</span></li>`).join('')}</ul></section>`).join('')}
     <p style="margin-top:26px"><button class="btn danger" data-act="deleteLog" data-id="${esc(s.id)}">Delete this workout</button></p>`;
   },
 
@@ -312,6 +323,7 @@ const actions = {
   walkAdj(d) { const a = db.active, on = a.walk.since; a.walk = { ms: Math.max(0, Math.round(walkMs(a) / 60000) + +d.dir) * 60000, since: on ? Date.now() : null }; },
   effort: d => { db.active.effort = +d.n; },
   pain: d => { db.active.pain = +d.n; },
+  hurt(d) { const s = db.active.steps[d.i]; s.hurt = !s.hurt; },
   endEarly() {
     openSheet(`<h2>End this workout?</h2><p>You can save what you’ve done so far, or throw it away.</p><div class="stack"><button class="btn" data-act="toFinish">Rate and save</button><button class="btn danger" data-act="dropSession">Throw it away</button><button class="btn quiet" data-act="closeSheet">Keep going</button></div>`);
   },
