@@ -83,28 +83,31 @@ function suggestionsHtml() {
     <button class="link" data-act="dismiss" data-id="${esc(s.id)}">Not now</button></div>`).join('');
 }
 
+const plusWalk = v => v.walkMin ? `, plus a ${v.walkMin} min walk` : '';
 const todayMin = () => db.today?.date === L.ymd(new Date()) ? db.today.min : null;
 function timeHtml(plan, ver, min) {
   const full = L.estimateMinutes(db, plan), est = L.estimateMinutes(db, ver), changes = [];
   if (min) {
-    const fewer = ver.main.filter(i => i.sets < plan.main.find(p => p.exId === i.exId).sets).map(i => L.exById(db, i.exId).name);
+    const fewer = ver.main.filter(i => i.sets < plan.main.find(p => p.exId === i.exId)?.sets).map(i => L.exById(db, i.exId).name);
     const off = plan.main.filter(p => !ver.main.some(i => i.exId === p.exId)).map(p => L.exById(db, p.exId).name);
     if (fewer.length) changes.push(`Fewer sets: ${fewer.join(', ')}`);
     if (off.length) changes.push(`Left out: ${off.join(', ')}`);
-    if (ver.walkMin !== plan.walkMin) changes.push(`Walk: ${ver.walkMin} min instead of ${plan.walkMin}`);
+    const added = ver.main.filter(i => !plan.main.some(p => p.exId === i.exId)).map(i => L.exById(db, i.exId).name);
+    if (added.length) changes.push(`Added from your other workout: ${added.join(', ')}`);
     if (est > min) changes.push(`This is as short as it gets, about ${est} min`);
+    if (min - est > 5 && !off.length && !fewer.length) changes.push(`That’s everything that fits from both workouts, about ${est} min`);
   }
-  return `<div class="card time"><h2 id="tm">How long do you have today?</h2><div class="chips" role="group" aria-labelledby="tm">${chip(`Full plan, ${full} min`, !min, 'time', 'data-min=""')}${[20, 30, 45, 60].map(m => chip(`${m} min`, min === m, 'time', `data-min="${m}"`)).join('')}</div>
+  return `<div class="card time"><h2 id="tm">How long do you want to work out today?</h2><div class="chips" role="group" aria-labelledby="tm">${chip(`Full plan, ${full} min`, !min, 'time', 'data-min=""')}${[15, 20, 30, 45].map(m => chip(`${m} min`, min === m, 'time', `data-min="${m}"`)).join('')}</div>
     ${stepper('Minutes', min ?? full, 'timeStep', `data-from="${min ?? full}"`)}
-    ${changes.length ? `<ul class="soft small">${changes.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}${min ? '<p class="soft small">Just for today. Your saved plan stays the same.</p>' : ''}</div>`;
+    ${changes.length ? `<ul class="soft small">${changes.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}${min ? '<p class="soft small">Just for today. Your walk and saved plan stay the same.</p>' : ''}</div>`;
 }
 
 const screens = {
   today() {
-    const n = L.nextWorkout(db), tpl = db.templates[n.id], plan = L.current(tpl), min = todayMin(), ver = L.fitToTime(db, plan, min), other = n.id === 'A' ? 'B' : 'A';
+    const n = L.nextWorkout(db), tpl = db.templates[n.id], plan = L.current(tpl), min = todayMin(), ver = L.planFor(db, n.id, min), other = n.id === 'A' ? 'B' : 'A';
     const when = n.inDays === 0 ? 'Today' : n.inDays === 1 ? 'Tomorrow' : n.date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
     const bad = conflictCount(ver), a = db.active;
-    return `<p class="soft">${when}</p><h1>${esc(tpl.name)}</h1><p class="soft">About ${L.estimateMinutes(db, ver)} min</p>
+    return `<p class="soft">${when}</p><h1>${esc(tpl.name)}</h1><p class="soft">About ${L.estimateMinutes(db, ver)} min${plusWalk(ver)}</p>
     ${a ? `<div class="note"><p>You have ${esc(db.templates[a.templateId].name)} in progress from ${niceDate(a.date)}.</p></div><button class="btn big" data-act="go" data-to="session">Resume</button>`
       : `${bad ? `<div class="note warn"><p>${bad} ${bad === 1 ? 'exercise conflicts' : 'exercises conflict'} with your limitation tags.</p><button class="link" data-act="go" data-to="edit/${n.id}">Choose swaps</button></div>` : ''}
       ${timeHtml(plan, ver, min)}<button class="btn big" data-act="start" data-id="${n.id}">Start</button>`}
@@ -157,7 +160,7 @@ const screens = {
   workouts() {
     return `<h1>Workouts</h1><p class="soft">Every change is saved as a new version. The original is always kept.</p><div class="stack">${['A', 'B'].map(id => {
       const t = db.templates[id], v = L.current(t), bad = conflictCount(v);
-      return `<div class="card"><h2 style="margin:0">${esc(t.name)}</h2><p class="soft">${DAYS[db.profile.days[id]]}, about ${L.estimateMinutes(db, v)} min, version ${v.v}</p>
+      return `<div class="card"><h2 style="margin:0">${esc(t.name)}</h2><p class="soft">${DAYS[db.profile.days[id]]}, about ${L.estimateMinutes(db, v)} min${plusWalk(v)}, version ${v.v}</p>
       <p>${v.main.map(i => esc(L.exById(db, i.exId).name)).join(', ')}</p>${bad ? `<p class="bad">${bad} to swap</p>` : ''}${db.drafts[id] ? '<p class="bad">Unsaved changes</p>' : ''}
       <div class="row"><button class="btn" data-act="go" data-to="edit/${id}">Edit</button><button class="btn quiet" data-act="go" data-to="versions/${id}">Versions</button></div></div>`;
     }).join('')}</div>`;
@@ -166,7 +169,7 @@ const screens = {
   edit(id) {
     const t = db.templates[id]; if (!t) return screens.workouts();
     const d = db.drafts[id] || L.current(t), dirty = !!db.drafts[id];
-    return `<button class="link" data-act="go" data-to="workouts">Back</button><h1>Edit ${esc(t.name)}</h1><p class="soft">About ${L.estimateMinutes(db, d)} min. Your target is ${db.profile.targetMin}.</p>
+    return `<button class="link" data-act="go" data-to="workouts">Back</button><h1>Edit ${esc(t.name)}</h1><p class="soft">About ${L.estimateMinutes(db, d)} min${plusWalk(d)}. Your usual length is ${db.profile.targetMin} min.</p>
     <button class="btn quiet" data-act="generate" data-id="${id}">Generate a new main block</button>
     ${L.BLOCKS.map(b => `<section class="block" style="--c:var(--${b})"><h3>${BLOCK[b]}</h3>${b === 'main' ? '' : '<p class="soft small">Always included.</p>'}${d[b].map((i, n) => itemHtml(d, id, b, i, n)).join('')}
       <button class="link" data-act="pick" data-id="${id}" data-b="${b}">Add exercise</button></section>`).join('')}
@@ -204,7 +207,7 @@ const screens = {
     <h2>Goals</h2><div class="chips">${GOALS.map(g => chip(g, p.goals.includes(g), 'goal', `data-t="${g}"`)).join('')}</div>
     <h2>Equipment</h2><div class="chips">${chip('Bands', p.equipment.includes('bands'), 'equip', 'data-t="bands"')}${chip('Dumbbells', p.equipment.includes('dumbbells'), 'equip', 'data-t="dumbbells"')}</div>
     <h2>Weekly schedule</h2><div class="card">${['A', 'B'].map(id => `<label class="field" style="margin-top:0"><span>${esc(db.templates[id].name)}</span><select data-change="day" data-id="${id}">${options(DAYS.map((d, i) => [i, d]), p.days[id])}</select></label>`).join('')}
-    ${stepper('Usual length', `${p.targetMin} min`, 'target')}</div>
+    ${stepper('Usual length', `${p.targetMin} min`, 'target')}<p class="soft small" style="margin:0">Without the walk. Used when the app generates a workout.</p></div>
     <h2>Dumbbells</h2><p class="soft">Load changes move between these weights.</p><div class="chips">${p.weights.map(w => `<button class="chip" data-act="dropWeight" data-w="${esc(w)}" aria-label="Remove ${esc(w)} lb">${esc(w)} lb ×</button>`).join('')}<button class="chip" data-act="addWeight">Add a weight</button></div>
     <h2>Exercises</h2><button class="btn quiet" data-act="go" data-to="library">Open exercise library</button>
     <h2>Your data</h2><p class="soft">Everything stays on this phone. Export a backup now and then, because deleting the app deletes its data.</p>
@@ -278,7 +281,7 @@ const actions = {
   closeSheet,
   confirmYes() { closeSheet(); onConfirm(); save(); render(); },
   time(d) { db.today = { date: L.ymd(new Date()), min: +d.min || null }; },
-  timeStep(d) { const n = +d.from, up = +d.dir > 0; db.today = { date: L.ymd(new Date()), min: clamp((up ? Math.floor(n / 5) + 1 : Math.ceil(n / 5) - 1) * 5, 15, 90) }; },
+  timeStep(d) { const n = +d.from, up = +d.dir > 0; db.today = { date: L.ymd(new Date()), min: clamp((up ? Math.floor(n / 5) + 1 : Math.ceil(n / 5) - 1) * 5, 15, 60) }; },
   start(d) { wake(); if (!db.active) db.active = L.startSession(db, d.id, new Date(), todayMin()); go('session'); },
 
   nowReps(d) { const s = db.active.steps[db.active.i]; s.now.reps = clamp(s.now.reps + d.dir * (s.unit === 'sec' ? 5 : 1), s.unit === 'sec' ? 5 : 0, 600); },

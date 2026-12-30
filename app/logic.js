@@ -34,6 +34,7 @@ export function newItem(ex) {
   return { exId: ex.id, sets: mobility ? 1 : 3, reps: ex.unit === 'sec' ? 30 : 10, rest: mobility ? 0 : 60, load: ex.load };
 }
 
+// Warm-up, main and cool-down. The walk is separate and never counted.
 export function estimateMinutes(db, ver) {
   let s = 0;
   for (const b of BLOCKS) for (const i of ver[b]) {
@@ -41,7 +42,7 @@ export function estimateMinutes(db, ver) {
     if (!ex) continue;
     s += i.sets * (i.reps * (ex.unit === 'sec' ? 1 : 3.5) * (ex.perSide ? 2 : 1) + i.rest) + 20;
   }
-  return Math.round(s / 60) + ver.walkMin;
+  return Math.round(s / 60);
 }
 
 // Safe replacements: same target area first, then the rest.
@@ -94,28 +95,31 @@ export function generateRoutine(db, base, rng = Math.random) {
   return out;
 }
 
-// Fits one day's workout to the minutes she has. The saved plan is not touched.
-// Warm-up and cool-down always stay whole. Short on time: ease the walk to 10,
-// drop to 2 sets (last exercise first), ease the walk to 5, then leave exercises
-// off the end. Extra time goes to the walk, so no strength work is added.
-export function fitToTime(db, ver, minutes) {
+// Fits one day's workout to the minutes she has. The saved plan is not touched,
+// and warm-up, cool-down and the walk always stay whole.
+// Short on time: drop to 2 sets (last exercise first), then leave exercises off
+// the end. Extra time: bring in exercises from her other workout, as saved there.
+export function fitToTime(db, ver, minutes, extras = []) {
   const out = structuredClone(ver);
   if (!minutes) return out;
-  const over = () => estimateMinutes(db, out) - minutes;
-  const easeWalk = floor => { out.walkMin = Math.max(Math.min(out.walkMin, floor), out.walkMin - Math.max(0, over())); };
-  if (over() < 0) { out.walkMin -= over(); return out; }
-  easeWalk(10);
-  while (over() > 0) {
+  const over = () => estimateMinutes(db, out) > minutes;
+  while (over()) {
     const most = Math.max(...out.main.map(i => i.sets));
     if (most <= 2) break;
     out.main.findLast(i => i.sets === most).sets--;
   }
-  easeWalk(5);
-  while (over() > 0 && out.main.length > 1) out.main.pop();
-  // Dropping an exercise can overshoot, so give spare minutes back to the walk.
-  if (over() < 0) out.walkMin = Math.min(ver.walkMin, out.walkMin - over());
+  while (over() && out.main.length > 1) out.main.pop();
+  if (out.main.length === ver.main.length && out.main.every((i, n) => i.sets === ver.main[n].sets)) {
+    for (const x of extras) {
+      if (out.main.some(i => i.exId === x.exId) || !isSafe(exById(db, x.exId), db.profile)) continue;
+      out.main.push(structuredClone(x));
+      if (over()) out.main.pop();
+    }
+  }
   return out;
 }
+export const planFor = (db, id, minutes) =>
+  fitToTime(db, current(db.templates[id]), minutes, current(db.templates[id === 'A' ? 'B' : 'A']).main);
 
 // Every save appends. Existing versions are never touched.
 export function saveVersion(tpl, draft, note, now = new Date().toISOString()) {
@@ -137,7 +141,7 @@ export function nextWorkout(db, today = new Date()) {
 }
 
 export function startSession(db, templateId, now = new Date(), minutes = null) {
-  const ver = fitToTime(db, current(db.templates[templateId]), minutes);
+  const ver = planFor(db, templateId, minutes);
   const steps = BLOCKS.flatMap(block => ver[block].map(i => {
     const e = exById(db, i.exId);
     return { block, exId: e.id, name: e.name, area: e.area, unit: e.unit, perSide: e.perSide, loadType: e.loadType,

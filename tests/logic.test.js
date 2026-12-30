@@ -91,20 +91,31 @@ test('loads only move between dumbbells she owns', () => {
   const db = freshDb();
   assert.equal(L.progressionFor(db, finished(db)).find(s => s.exId === 'chest-press').toLoad, null);
 });
-test('fitting to time: whole warm-up and cool-down, saved plan untouched', () => {
+test('fitting to time: walk, warm-up, cool-down and saved plan never change', () => {
   const db = freshDb();
   for (const id of ['A', 'B']) {
-    const plan = L.current(db.templates[id]), before = JSON.stringify(plan);
-    for (let m = 15; m <= 90; m += 5) {
-      const v = L.fitToTime(db, plan, m), est = L.estimateMinutes(db, v);
-      assert.deepEqual([v.warmup, v.cooldown], [plan.warmup, plan.cooldown]);
-      assert.ok(v.main.length >= 1 && v.walkMin >= 5, `${id} ${m}`);
-      assert.ok(v.main.every(i => i.sets <= plan.main.find(p => p.exId === i.exId).sets), 'never adds sets');
-      if (m >= 20) assert.equal(est, m, `${id} ${m} got ${est}`);
+    const plan = L.current(db.templates[id]), before = JSON.stringify(db.templates);
+    const own = [...L.current(db.templates.A).main, ...L.current(db.templates.B).main];
+    let last = 0;
+    for (let m = 15; m <= 60; m += 5) {
+      const v = L.planFor(db, id, m), est = L.estimateMinutes(db, v);
+      assert.deepEqual([v.warmup, v.cooldown, v.walkMin], [plan.warmup, plan.cooldown, 15]);
+      assert.ok(est <= m, `${id} ${m} got ${est}`);
+      assert.ok(est >= last, 'more time never means less work'); last = est;
+      assert.ok(v.main.every(i => own.some(p => p.exId === i.exId && p.reps === i.reps && p.load === i.load && i.sets <= p.sets)), 'only her own exercises and amounts');
+      assert.equal(new Set(v.main.map(i => i.exId)).size, v.main.length);
     }
-    assert.equal(JSON.stringify(plan), before);
-    assert.deepEqual(L.fitToTime(db, plan, null), plan);
+    assert.equal(JSON.stringify(db.templates), before);
+    assert.deepEqual(L.planFor(db, id, null), plan);
   }
+});
+test('the walk is not counted in workout time', () => {
+  const db = freshDb(), v = structuredClone(L.current(db.templates.A)), est = L.estimateMinutes(db, v);
+  v.walkMin = 60; assert.equal(L.estimateMinutes(db, v), est);
+});
+test('long days never bring in a conflicting exercise', () => {
+  const db = freshDb(); db.profile.limits = ['Twisting'];
+  assert.ok(!L.planFor(db, 'A', 60).main.some(i => i.exId === 'windmill'));
 });
 test('a comfortable short day keeps earlier suggestions, a painful one clears them', () => {
   const run = pain => {
