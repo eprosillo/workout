@@ -11,7 +11,20 @@ To install it on a phone, host the `app/` folder at any https address, open it i
 and choose Share, then Add to Home Screen. Use it from the icon: on iPhone, the icon
 and the Safari tab keep separate data.
 
-On every release, bump `CACHE` in `app/sw.js` and `VERSION` in `app/app.js` to the same number.
+## Working on more than one computer
+
+GitHub holds the shared copy. On a new computer, with Git, Node 22 or later and access to this repository:
+
+1. `git clone https://github.com/eprosillo/workout.git`
+2. In the new folder, `npm run setup`
+
+Before you start working, `git pull`. When you stop, commit and `git push`, so the other computer can pick it up. `private/` never syncs; copy it across yourself.
+
+## Publishing
+
+1. Raise `CACHE` in `app/sw.js` and `VERSION` in `app/app.js` to the same new number.
+2. Commit, merge to `main` and push.
+3. `npm run release` runs the tests and puts `app/` on the live site. `npm run release -- --check` stops before publishing.
 
 ## AI chat (optional)
 
