@@ -247,3 +247,75 @@ test('adding an older workout leaves current suggestions alone', () => {
   L.savePast(db, { ...p, effort: 5, pain: 0 }); L.savePast(db, { ...p, date: '2026-12-14', effort: 9, pain: 6 });
   assert.equal(db.suggestions.length, 4);
 });
+
+// Week of Mon 28 Dec 2026 to Sun 3 Jan 2027
+const weekDb = () => { const db = freshDb('2026-12-28T09:00:00Z'); return db; };
+const st = (db, date, today) => L.dayItems(db, date, today).planned.map(i => `${i.kind === 'strength' ? i.id : i.plan.type}:${i.status}`);
+test('the week runs Monday to Sunday and across the new year', () => {
+  for (const d of ['2026-12-28', '2026-12-31', '2027-01-03']) assert.deepEqual([L.weekOf(d)[0], L.weekOf(d)[6]], ['2026-12-28', '2027-01-03']);
+});
+test('weekly and one-off plans land on the right days', () => {
+  const db = weekDb();
+  L.savePlan(db, { type: 'Jog', min: 20, date: '2026-12-30', repeat: true }, '2026-12-29');
+  L.savePlan(db, { type: 'Walk', min: 30, date: '2026-12-31', repeat: false }, '2026-12-29');
+  const on = d => st(db, d, '2026-12-29');
+  assert.deepEqual([on('2026-12-28'), on('2026-12-30'), on('2026-12-31'), on('2027-01-06'), on('2027-01-07'), on('2026-12-23')],
+    [['A:missed'], ['Jog:planned'], ['Walk:planned'], ['Jog:planned'], [], []]);
+});
+test('logging the planned activity completes it, another one is extra', () => {
+  const db = weekDb();
+  L.savePlan(db, { type: 'Jog', min: 20, date: '2026-12-30', repeat: true }, '2026-12-29');
+  L.saveActivity(db, { type: 'Walk', min: 25, date: '2026-12-30' });
+  assert.deepEqual([st(db, '2026-12-30', '2026-12-31'), L.dayItems(db, '2026-12-30').extra.length], [['Jog:missed'], 1]);
+  L.saveActivity(db, { type: 'Jog', min: 18, date: '2026-12-30' });
+  assert.deepEqual([st(db, '2026-12-30', '2026-12-31'), L.dayItems(db, '2026-12-30').extra.length], [['Jog:done'], 1]);
+});
+test('changing or removing a weekly plan keeps earlier weeks as they were', () => {
+  const db = weekDb();
+  L.savePlan(db, { type: 'Run', min: 20, date: '2026-12-30', repeat: true }, '2026-12-28');
+  L.savePlan(db, { id: db.plan[0].id, type: 'Run', min: 30, date: '2027-01-13', repeat: true }, '2027-01-10');
+  const min = d => L.dayItems(db, d, '2027-01-10').planned.map(i => i.plan.min);
+  assert.deepEqual([min('2026-12-30'), min('2027-01-06'), min('2027-01-13'), min('2027-01-20')], [[20], [20], [30], [30]]);
+  L.removePlan(db, db.plan[1].id, '2027-01-20');
+  assert.deepEqual([min('2027-01-13'), min('2027-01-20')], [[30], []]);
+});
+test('strength done on another day that week counts, and is not offered again', () => {
+  const db = weekDb();
+  db.sessions.push({ ...finished(db, 'B'), date: '2026-12-31', startedAt: '2026-12-31T09:00:00Z' });
+  assert.deepEqual(st(db, '2027-01-01', '2026-12-31'), ['B:moved']);
+  assert.deepEqual([L.nextWorkout(db, new Date(2026, 11, 31)).id, L.ymd(L.nextWorkout(db, new Date(2026, 11, 31)).date)], ['A', '2027-01-04']);
+});
+test('skipping a day takes it out of the count and the next workout', () => {
+  const db = weekDb();
+  L.toggleSkip(db, 'B', '2027-01-01');
+  assert.deepEqual(st(db, '2027-01-01', '2026-12-29'), ['B:skipped']);
+  assert.equal(L.nextWorkout(db, new Date(2026, 11, 29)).id, 'A');
+  assert.equal(L.weekSummary(db, '2026-12-29', '2026-12-29').planned, 1);
+  L.toggleSkip(db, 'B', '2027-01-01'); assert.deepEqual(db.skips, {});
+});
+test('week summary adds strength, its walk and other activities', () => {
+  const db = weekDb();
+  db.sessions.push({ ...finished(db), walkMin: 15, tookMin: 20 });
+  L.saveActivity(db, { type: 'Walk', min: 30, date: '2026-12-29' }); L.saveActivity(db, { type: 'Elliptical', min: 25, date: '2027-01-02' }); L.saveActivity(db, { type: 'Run', min: 99, date: '2027-01-04' });
+  const s = L.weekSummary(db, '2026-12-30', '2026-12-30');
+  assert.deepEqual([s.minutes, s.done, s.planned, Object.fromEntries(s.by)], [90, 1, 2, { Strength: 20, Walk: 45, Elliptical: 25 }]);
+});
+test('data from version 8 upgrades and keeps everything', () => {
+  const db = freshDb(); db.sessions.push(finished(db));
+  for (const k of ['since', 'plan', 'activities', 'notes', 'skips']) delete db[k];
+  const old = L.checkBackup(JSON.parse(JSON.stringify(db))); L.upgrade(old, '2026-12-29');
+  assert.deepEqual([old.sessions.length, old.plan, old.activities, old.since], [1, [], [], '2026-12-29']);
+  assert.equal(L.weekSummary(old, '2026-12-28', '2026-12-29').done, 1);
+});
+test('activities and notes export, and painful activities reach the pain list', () => {
+  const db = weekDb();
+  L.saveActivity(db, { type: 'Jog', min: 20, distance: 1.5, effort: 6, pain: 3, date: '2026-12-30' });
+  db.notes['2026-12-30'] = 'Knee felt tight, slept badly';
+  const csv = L.toCsv(db);
+  assert.ok(csv.includes('activity,Jog,,,20,min,1.5 mi,,6,3,yes')); assert.ok(csv.includes('"Knee felt tight, slept badly"'));
+  assert.deepEqual(L.painList(db).map(r => [r.name, r.hurt, r.done]), [['Jog', 1, 1]]);
+});
+test('a timer keeps time while the app is closed, and stops while paused', () => {
+  assert.equal(L.elapsed({ ms: 60000, since: 1000 }, 1000 + 25 * 60000), 26 * 60000);
+  assert.equal(L.elapsed({ ms: 60000, since: null }, 9e12), 60000);
+});
