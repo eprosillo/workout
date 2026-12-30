@@ -1,7 +1,8 @@
 import { freshDb, ACTIVITIES, AREAS, BANDS, CARDIO } from './seed.js';
+import { FIGURES, figure, hasFigure } from './figures.js';
 import * as L from './logic.js';
 
-const VERSION = 11; // keep in step with CACHE in sw.js
+const VERSION = 12; // keep in step with CACHE in sw.js
 const KEY = 'workout-v1';
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -70,10 +71,15 @@ function render(top = false) {
 
 /* ---------- screens ---------- */
 const hurtLast = exId => L.painList(db).some(r => r.exId === exId && r.latest);
+// Sketches of the main exercises. Her own added exercises have none.
+const sketchPair = id => `<div class="poses">${[0, 1].map(n => `<figure>${figure(id, n)}<figcaption>${n ? 'Finish' : 'Start'}</figcaption></figure>`).join('')}</div>`;
+const howHtml = id => `${sketchPair(id)}<ol class="cues">${FIGURES[id].cue.map(c => `<li>${c}</li>`).join('')}</ol>`;
+
 function planHtml(ver, today = false) {
   return L.BLOCKS.map(b => `<section class="block" style="--c:var(--${b})"><h3>${BLOCK[b]}</h3><ul>${ver[b].map(i => {
     const e = L.exById(db, i.exId), bad = L.conflicts(e, db.profile);
-    return `<li><span>${esc(e.name)}${bad.length ? `<br><span class="bad">Conflicts: ${esc(bad.join(', '))}</span>` : ''}${today && hurtLast(i.exId) ? '<br><span class="bad">Hurt last time</span>' : ''}</span><span>${dose(i, e)}${e.loadType !== 'none' ? `<br>${L.fmtLoad(e.loadType, i.load)}` : ''}</span></li>`;
+    const pic = b === 'main' && hasFigure(i.exId);
+    return `<li>${pic ? `<button class="thumb" data-act="how" data-id="${esc(i.exId)}" aria-label="How to do ${esc(e.name)}">${figure(i.exId, 1, true)}</button>` : ''}<span${pic ? ' class="named"' : ''}>${esc(e.name)}${bad.length ? `<br><span class="bad">Conflicts: ${esc(bad.join(', '))}</span>` : ''}${today && hurtLast(i.exId) ? '<br><span class="bad">Hurt last time</span>' : ''}</span><span>${dose(i, e)}${e.loadType !== 'none' ? `<br>${L.fmtLoad(e.loadType, i.load)}` : ''}</span></li>`;
   }).join('')}</ul></section>`).join('') + `<section class="block" style="--c:var(--walk)"><h3>Walk</h3><ul><li><span>Timed walk</span><span>${ver.walkMin} min</span></li></ul></section>`;
 }
 const conflictCount = ver => L.BLOCKS.flatMap(b => ver[b]).filter(i => L.conflicts(L.exById(db, i.exId), db.profile).length).length;
@@ -321,6 +327,7 @@ const screens = {
       <p class="count">${done ? 'All sets done' : `Set ${slot.set} of ${s.sets}${slot.side ? `, ${slot.side.toLowerCase()} side` : ''}`}</p>
       ${hurtLast(s.exId) && !s.hurt ? '<p class="note warn">This hurt last time. Skip it if it hurts again.</p>' : ''}
       <div class="dots" style="${c}" aria-hidden="true">${Array.from({ length: L.slots(s) }, (_, i) => `<i class="${i < s.log.length ? 'on' : ''}"></i>`).join('')}</div>
+      ${s.block === 'main' && hasFigure(s.exId) && !done && !a.timer ? `<button class="sketch" data-act="how" data-id="${esc(s.exId)}" aria-label="How to do ${esc(s.name)}">${sketchPair(s.exId)}</button>` : ''}
       ${a.timer ? `<div class="timer"><div>${a.timer.kind === 'rest' ? 'Rest' : 'Hold'}</div><div class="clock" data-clock="timer"></div><button class="link" data-act="skipTimer">${a.timer.kind === 'rest' ? 'Skip rest' : 'Stop'}</button></div>` : ''}
       ${done ? '' : stepper(s.unit === 'sec' ? 'Seconds' : 'Reps', s.now.reps, 'nowReps') + (s.loadType === 'none' ? '' : stepper('Load', L.fmtLoad(s.loadType, s.now.load), 'nowLoad'))
         + (s.unit === 'sec' && !a.timer ? `<button class="btn quiet" data-act="hold">Start ${s.now.reps} sec timer</button>` : '')}
@@ -424,7 +431,7 @@ const screens = {
   exercise(id) {
     const e = id === 'new' ? { id: 'new', name: '', area: 'Glutes', loadType: 'lb', load: 5, tags: [], unit: 'reps', perSide: false } : L.exById(db, id);
     if (!e) return screens.library();
-    return `<button class="link" data-act="go" data-to="library">Back</button><h1>${id === 'new' ? 'New exercise' : esc(e.name)}</h1>
+    return `<button class="link" data-act="go" data-to="library">Back</button><h1>${id === 'new' ? 'New exercise' : esc(e.name)}</h1>${hasFigure(id) ? `<div class="card" style="margin-top:14px">${howHtml(id)}</div>` : ''}
     <form id="exForm" data-id="${esc(e.id)}"><label class="field"><span>Name</span><input name="name" value="${esc(e.name)}" required maxlength="60" autocomplete="off"></label>
     <label class="field"><span>Target area</span><select name="area">${options(AREAS.map(a => [a, a]), e.area)}</select></label>
     <label class="field"><span>Equipment</span><select name="loadType">${options([['none', 'Bodyweight'], ['lb', 'Dumbbells'], ['band', 'Band']], e.loadType)}</select></label>
@@ -597,6 +604,7 @@ const actions = {
     L.applyWeek(db, { start, strength: z.strength, activities: wizActs(z) });
     db.wiz = null; db.planned = true; toast('Your week is planned'); go(start === now() ? 'week' : `week/${start}`);
   },
+  how(d) { openSheet(`<h2>${esc(L.exById(db, d.id).name)}</h2>${howHtml(d.id)}<button class="btn" data-act="closeSheet">Got it</button>`); },
   endEarly() {
     openSheet(`<h2>End this workout?</h2><p>You can save what you’ve done so far, or throw it away.</p><div class="stack"><button class="btn" data-act="toFinish">Rate and save</button><button class="btn danger" data-act="dropSession">Throw it away</button><button class="btn quiet" data-act="closeSheet">Keep going</button></div>`);
   },
