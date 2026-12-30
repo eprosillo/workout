@@ -188,3 +188,30 @@ test('the app and its offline copy have the same version number', () => {
   const read = f => readFileSync(new URL(`../app/${f}`, import.meta.url), 'utf8');
   assert.equal(read('app.js').match(/VERSION = (\d+)/)[1], read('sw.js').match(/workout-(\d+)'/)[1]);
 });
+
+const hurting = (db, ids, over, id = 'A') => { const s = finished(db, id, over); s.steps.forEach(x => { if (ids.includes(x.exId)) x.hurt = true; }); return s; };
+test('a marked exercise is held back and the others still progress', () => {
+  const db = freshDb(), names = s => L.progressionFor(db, s).map(x => x.exId);
+  assert.deepEqual(names(hurting(db, ['hip-thrust'], { pain: 3 })), ['single-leg-sts', 'dead-bug', 'chest-press']);
+  assert.deepEqual(names(hurting(db, ['hip-thrust'], { pain: 0 })), ['single-leg-sts', 'dead-bug', 'chest-press']);
+  assert.deepEqual(names(hurting(db, [], { pain: 3 })), []);
+  assert.deepEqual(names(hurting(db, ['hip-thrust'], { pain: 4 })), []);
+  assert.deepEqual(names(hurting(db, ['hip-thrust'], { pain: 3, effort: 7 })), []);
+});
+test('pain on one day drops the waiting suggestion for that exercise on the other day too', () => {
+  const db = freshDb();
+  L.updateSuggestions(db, finished(db, 'B'));
+  assert.ok(db.suggestions.some(s => s.templateId === 'B' && s.exId === 'hip-thrust'));
+  L.updateSuggestions(db, hurting(db, ['hip-thrust'], { pain: 3 }));
+  assert.ok(!db.suggestions.some(s => s.exId === 'hip-thrust'));
+  assert.equal(db.suggestions.filter(s => s.templateId === 'B').length, 3);
+});
+test('pain list counts, clears after a pain-free day, and exports', () => {
+  const db = freshDb(), at = d => ({ startedAt: `2026-12-${d}T09:00:00.000Z`, date: `2026-12-${d}` });
+  db.sessions.push(hurting(db, ['hip-thrust'], { ...at(14), pain: 3 }), hurting(db, ['hip-thrust', 'dead-bug'], { ...at(21), pain: 3 }), finished(db, 'B', at(25)));
+  assert.deepEqual(L.painList(db).map(r => [r.exId, r.hurt, r.done, r.last, r.latest]),
+    [['hip-thrust', 2, 3, '2026-12-21', false], ['dead-bug', 1, 2, '2026-12-21', true]]);
+  const csv = L.toCsv(db);
+  assert.ok(csv.includes('Dead bug with band,1,,12,reps,Light band,10,5,3,yes'));
+  assert.equal(new Set(csv.split('\n').map(r => r.split(',').length)).size, 1);
+});

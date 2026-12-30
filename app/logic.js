@@ -3,6 +3,7 @@ import { BANDS, REST, WEIGHTS } from './seed.js';
 
 export const BLOCKS = ['warmup', 'main', 'cooldown'];
 export const COMFORT = { maxEffort: 6, maxPain: 2 };
+export const PAIN_STOP = 4; // from here on, nothing goes up and the PT note shows
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 export const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -216,10 +217,17 @@ export function nextSlot(step) {
     : { set: n + 1, side: null };
 }
 
+// Could anything go up after this workout? Mild pain she has pinned on certain
+// exercises only holds those back. Pain with no exercise marked holds back all.
+export function mayProgress(session) {
+  const pinned = session.steps.some(s => s.hurt);
+  return session.effort <= COMFORT.maxEffort && (session.pain <= COMFORT.maxPain || (pinned && session.pain < PAIN_STOP));
+}
+
 export function progressionFor(db, session) {
-  if (session.effort > COMFORT.maxEffort || session.pain > COMFORT.maxPain) return [];
+  if (!mayProgress(session)) return [];
   const ver = current(db.templates[session.templateId]);
-  return session.steps.filter(s => s.block === 'main').flatMap(s => {
+  return session.steps.filter(s => s.block === 'main' && !s.hurt).flatMap(s => {
     const item = ver.main.find(i => i.exId === s.exId);
     const met = isDone(s) && s.log.every(l => l.reps >= s.reps && l.load >= s.load);
     if (!met || !item || item.reps !== s.reps || item.load !== s.load || item.sets !== s.sets) return [];
@@ -233,10 +241,10 @@ export function progressionFor(db, session) {
 // An uncomfortable workout clears that template's suggestions. A comfortable one
 // replaces only those for exercises she did in full, so a short day keeps the rest.
 export function updateSuggestions(db, session) {
-  const comfy = session.effort <= COMFORT.maxEffort && session.pain <= COMFORT.maxPain;
+  const comfy = mayProgress(session), hurt = session.steps.filter(s => s.hurt).map(s => s.exId);
   const main = current(db.templates[session.templateId]).main;
   const full = session.steps.filter(s => s.log.length && s.sets === main.find(i => i.exId === s.exId)?.sets).map(s => s.exId);
-  db.suggestions = [...db.suggestions.filter(x => x.templateId !== session.templateId || (comfy && !full.includes(x.exId))), ...progressionFor(db, session)];
+  db.suggestions = [...db.suggestions.filter(x => !hurt.includes(x.exId) && (x.templateId !== session.templateId || (comfy && !full.includes(x.exId)))), ...progressionFor(db, session)];
 }
 
 export function acceptSuggestion(db, id, kind) {
@@ -253,6 +261,21 @@ export function acceptSuggestion(db, id, kind) {
   if (draftItem) Object.assign(draftItem, patch);
   const what = kind === 'load' ? fmtLoad(sug.loadType, sug.toLoad) : `${sug.toReps} ${sug.unit === 'sec' ? 'sec' : 'reps'}`;
   return saveVersion(tpl, next, `${sug.name} up to ${what}`);
+}
+
+// Every exercise that has hurt: how often, out of the times she did it, and when last.
+// `latest` is true if it hurt the most recent time.
+export function painList(db) {
+  const seen = new Map();
+  for (const s of [...db.sessions].sort((a, b) => a.startedAt.localeCompare(b.startedAt)))
+    for (const st of s.steps) {
+      if (!st.log.length && !st.hurt) continue;
+      const row = seen.get(st.exId) || { exId: st.exId, hurt: 0, done: 0, last: null };
+      row.name = st.name; row.done++; row.latest = !!st.hurt;
+      if (st.hurt) { row.hurt++; row.last = s.date; }
+      seen.set(st.exId, row);
+    }
+  return [...seen.values()].filter(r => r.hurt).sort((a, b) => b.last.localeCompare(a.last) || b.hurt - a.hurt);
 }
 
 // First logged vs latest logged, best set of each session.
@@ -272,12 +295,12 @@ export function progressList(db) {
 
 export function toCsv(db) {
   const q = v => { let s = String(v ?? ''); if (/^[=+\-@]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const rows = [['date', 'template', 'version', 'block', 'exercise', 'set', 'side', 'amount', 'unit', 'load', 'walk_minutes', 'effort', 'pain']];
+  const rows = [['date', 'template', 'version', 'block', 'exercise', 'set', 'side', 'amount', 'unit', 'load', 'walk_minutes', 'effort', 'pain', 'this_exercise_hurt']];
   for (const s of db.sessions) {
     const tail = [s.walkMin, s.effort, s.pain];
     const head = [s.date, s.templateId, s.version];
-    const sets = s.steps.flatMap(st => st.log.map(l => [...head, st.block, st.name, l.set, l.side, l.reps, st.unit, fmtLoad(st.loadType, l.load), ...tail]));
-    rows.push(...(sets.length ? sets : [[...head, 'walk', '', '', '', '', '', '', ...tail]]));
+    const sets = s.steps.flatMap(st => (st.log.length || !st.hurt ? st.log : [{ set: '', side: '', reps: 0, load: st.load }]).map(l => [...head, st.block, st.name, l.set, l.side, l.reps, st.unit, fmtLoad(st.loadType, l.load), ...tail, st.hurt ? 'yes' : 'no']));
+    rows.push(...(sets.length ? sets : [[...head, 'walk', '', '', '', '', '', '', ...tail, '']]));
   }
   return rows.map(r => r.map(q).join(',')).join('\n');
 }
