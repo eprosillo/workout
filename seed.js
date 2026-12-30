@@ -4,6 +4,8 @@
 
 export const BANDS = ['Extra light band', 'Light band', 'Medium band', 'Heavy band'];
 export const WEIGHTS = [5, 7, 10]; // dumbbells she uses, in lb
+// Her Monday took 20 min without the walk, which leaves about 20 sec after each set.
+export const REST = 20;
 export const AREAS = ['Glutes', 'Legs', 'Back', 'Chest', 'Shoulders', 'Arms', 'Core', 'Mobility'];
 export const TAGS = ['Deep knee bend', 'Kneeling', 'Overhead', 'Lower back load', 'Twisting', 'Wrist load', 'Single-leg balance', 'Lying face up'];
 
@@ -71,19 +73,20 @@ export function freshDb(now = new Date().toISOString()) {
   });
   return {
     schema: 1,
+    restChecked: true,
     profile: {
       goals: ['General fitness', 'Strength', 'Weight loss'],
       equipment: ['bands', 'dumbbells'],
       days: { A: 1, B: 5 },
-      targetMin: 45,
+      targetMin: 20,
       weights: [...WEIGHTS],
       limits: [], // she sets these with her PT
       tagList: [...TAGS],
     },
     exercises: structuredClone(EXERCISES),
     templates: {
-      A: tpl('A', 'Workout A', [it('hip-thrust', 3, 10, 60), it('single-leg-sts', 3, 10, 60), it('dead-bug', 3, 12, 60), it('chest-press', 3, 10, 60)]),
-      B: tpl('B', 'Workout B', [it('hip-thrust', 3, 10, 60), it('squat', 3, 8, 60), it('windmill', 3, 8, 60), it('bicep-curl', 3, 8, 60)]),
+      A: tpl('A', 'Workout A', [it('hip-thrust', 3, 10, REST), it('single-leg-sts', 3, 10, REST), it('dead-bug', 3, 12, REST), it('chest-press', 3, 10, REST)]),
+      B: tpl('B', 'Workout B', [it('hip-thrust', 3, 10, REST), it('squat', 3, 8, REST), it('windmill', 3, 8, REST), it('bicep-curl', 3, 8, REST)]),
     },
     drafts: {},
     sessions: [],

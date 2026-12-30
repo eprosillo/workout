@@ -1,5 +1,5 @@
 // Pure rules: no DOM and no storage, so they can be tested in Node.
-import { BANDS, WEIGHTS } from './seed.js';
+import { BANDS, REST, WEIGHTS } from './seed.js';
 
 export const BLOCKS = ['warmup', 'main', 'cooldown'];
 export const COMFORT = { maxEffort: 6, maxPain: 2 };
@@ -31,16 +31,59 @@ export function stepLoad(type, load, dir, weights = WEIGHTS) {
 
 export function newItem(ex) {
   const mobility = ex.area === 'Mobility';
-  return { exId: ex.id, sets: mobility ? 1 : 3, reps: ex.unit === 'sec' ? 30 : 10, rest: mobility ? 0 : 60, load: ex.load };
+  return { exId: ex.id, sets: mobility ? 1 : 3, reps: ex.unit === 'sec' ? 30 : 10, rest: mobility ? 0 : REST, load: ex.load };
 }
 
-// Warm-up, main and cool-down. The walk is separate and never counted.
-export function estimateMinutes(db, ver) {
+// Starting pace, set so her Monday comes to the 20 min it really took.
+export const REP_SEC = 3, SETUP_SEC = 5;
+const workSec = (unit, reps) => reps * (unit === 'sec' ? 1 : REP_SEC);
+
+// Real time per part of a finished workout, from when each set was tapped Done.
+// It runs from Start to the last set, so the walk and the ratings never count.
+// A gap over 5 minutes is an interruption and counts as the expected time.
+export function timing(session) {
+  const sets = session.steps.flatMap(st => st.log.map((l, n) => ({
+    at: l.at, part: st.block === 'main' ? 'main' : 'fixed',
+    expected: workSec(st.unit, l.reps) + (l.side === 'Left' ? 0 : st.rest) + (n ? 0 : SETUP_SEC),
+  }))).sort((x, y) => x.at - y.at);
+  if (!sets.length || sets.some(x => !x.at)) return null; // logged before timing existed
+  const out = { main: { real: 0, expected: 0 }, fixed: { real: 0, expected: 0 } };
+  let prev = Date.parse(session.startedAt);
+  for (const x of sets) {
+    const gap = (x.at - prev) / 1000;
+    out[x.part].real += gap < 0 || gap > 300 ? x.expected : gap;
+    out[x.part].expected += x.expected;
+    prev = x.at;
+  }
+  return out;
+}
+
+// How her time compares with the estimate: the middle value of her last 5 usable
+// workouts, once there are 2. Under half the estimate means the sets were ticked
+// off in one go, not timed, so those are ignored.
+export function pace(db) {
+  const recent = [...db.sessions].sort((x, y) => y.startedAt.localeCompare(x.startedAt));
+  const learn = part => {
+    const r = [];
+    for (const s of recent) {
+      const t = timing(s)?.[part];
+      if (t && t.expected >= 120 && t.real / t.expected >= .5) r.push(t.real / t.expected);
+      if (r.length === 5) break;
+    }
+    const n = r.length, m = n >> 1;
+    r.sort((x, y) => x - y);
+    return { n, x: n < 2 ? 1 : Math.min(2, n % 2 ? r[m] : (r[m - 1] + r[m]) / 2) };
+  };
+  return { main: learn('main'), fixed: learn('fixed') };
+}
+
+// Warm-up, main and cool-down at her pace. The walk is separate and never counted.
+export function estimateMinutes(db, ver, p = pace(db)) {
   let s = 0;
   for (const b of BLOCKS) for (const i of ver[b]) {
     const ex = exById(db, i.exId);
     if (!ex) continue;
-    s += i.sets * (i.reps * (ex.unit === 'sec' ? 1 : 3.5) * (ex.perSide ? 2 : 1) + i.rest) + 20;
+    s += (i.sets * (workSec(ex.unit, i.reps) * (ex.perSide ? 2 : 1) + i.rest) + SETUP_SEC) * p[b === 'main' ? 'main' : 'fixed'].x;
   }
   return Math.round(s / 60);
 }
@@ -55,9 +98,9 @@ export function swapOptions(db, exId, usedIds = []) {
 }
 
 function scheme(goals) {
-  if (goals.length === 1 && goals[0] === 'Strength') return { reps: 8, rest: 75 };
-  if (goals.length === 1 && goals[0] === 'Weight loss') return { reps: 12, rest: 40 };
-  return { reps: 10, rest: 60 };
+  if (goals.length === 1 && goals[0] === 'Strength') return { reps: 8, rest: 30 };
+  if (goals.length === 1 && goals[0] === 'Weight loss') return { reps: 12, rest: REST };
+  return { reps: 10, rest: REST };
 }
 
 // Builds a new main block. Warm-up, cool-down and walk always carry over; any
@@ -102,7 +145,7 @@ export function generateRoutine(db, base, rng = Math.random) {
 export function fitToTime(db, ver, minutes, extras = []) {
   const out = structuredClone(ver);
   if (!minutes) return out;
-  const over = () => estimateMinutes(db, out) > minutes;
+  const p = pace(db), over = () => estimateMinutes(db, out, p) > minutes;
   while (over()) {
     const most = Math.max(...out.main.map(i => i.sets));
     if (most <= 2) break;
@@ -117,6 +160,19 @@ export function fitToTime(db, ver, minutes, extras = []) {
     }
   }
   return out;
+}
+// The first version guessed 60 sec of rest. Correct it once, as a new version,
+// on phones that already have the app. Rests she chose herself are left alone.
+export function correctRest(db) {
+  if (db.restChecked) return;
+  db.restChecked = true;
+  const fix = v => v.main.forEach(i => { if (i.rest === 60) i.rest = REST; });
+  for (const t of Object.values(db.templates)) {
+    if (!current(t).main.some(i => i.rest === 60)) continue;
+    const next = structuredClone(current(t)); fix(next);
+    saveVersion(t, next, `Rest set to ${REST} sec to match your pace`);
+  }
+  Object.values(db.drafts).forEach(fix);
 }
 export const planFor = (db, id, minutes) =>
   fitToTime(db, current(db.templates[id]), minutes, current(db.templates[id === 'A' ? 'B' : 'A']).main);
