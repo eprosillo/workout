@@ -3,7 +3,7 @@ import { BANDS, REST, WEIGHTS } from './seed.js';
 
 export const BLOCKS = ['warmup', 'main', 'cooldown'];
 export const COMFORT = { maxEffort: 6, maxPain: 2 };
-export const PAIN_STOP = 4; // from here on, nothing goes up and the PT note shows
+export const PAIN_STOP = 4; // from here on, no increase is suggested
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 export const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
