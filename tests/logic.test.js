@@ -215,3 +215,35 @@ test('pain list counts, clears after a pain-free day, and exports', () => {
   assert.ok(csv.includes('Dead bug with band,1,,12,reps,Light band,10,5,3,yes'));
   assert.equal(new Set(csv.split('\n').map(r => r.split(',').length)).size, 1);
 });
+
+const TUE = new Date(2026, 11, 29, 18);
+test('a past workout starts as the plan on the last scheduled day', () => {
+  const db = freshDb(), p = L.startPast(db, 'A', TUE);
+  assert.deepEqual([p.date, p.walkMin, p.steps.every(s => s.did)], ['2026-12-28', 15, true]);
+  const s = L.savePast(db, { ...p, effort: 5, pain: 0, tookMin: 20 });
+  assert.deepEqual(s.steps.find(x => x.exId === 'hip-thrust').log.map(l => [l.set, l.side, l.reps, l.load]),
+    [[1, 'Left', 10, 5], [1, 'Right', 10, 5], [2, 'Left', 10, 5], [2, 'Right', 10, 5], [3, 'Left', 10, 5], [3, 'Right', 10, 5]]);
+  assert.equal(L.ymd(new Date(s.startedAt)), '2026-12-28');
+  assert.equal(db.suggestions.length, 4);
+  assert.notEqual(L.startPast(db, 'A', TUE).date, '2026-12-28');
+});
+test('her changes are logged against the plan, and hold back what she did not finish', () => {
+  const db = freshDb(), p = L.startPast(db, 'A', TUE), by = id => p.steps.find(s => s.exId === id);
+  by('hip-thrust').got.sets = 2; by('dead-bug').did = false; by('dead-bug').hurt = true; by('chest-press').got.reps = 8;
+  const s = L.savePast(db, { ...p, effort: 5, pain: 0 });
+  assert.equal(s.steps.find(x => x.exId === 'hip-thrust').log.length, 4);
+  assert.deepEqual([s.steps.find(x => x.exId === 'dead-bug').log.length, s.steps.find(x => x.exId === 'dead-bug').hurt], [0, false]);
+  assert.deepEqual(db.suggestions.map(x => x.exId), ['single-leg-sts']);
+});
+test('the minutes she enters teach the app her pace', () => {
+  const db = freshDb(), p = L.startPast(db, 'A', TUE), plan = L.current(db.templates.A);
+  L.savePast(db, { ...p, effort: 5, pain: 0, tookMin: 27 }); L.savePast(db, { ...p, date: '2026-12-21', effort: 5, pain: 0, tookMin: 27 });
+  assert.deepEqual([L.pace(db).main.n, L.pace(db).fixed.n], [2, 0]);
+  assert.equal(L.estimateMinutes(db, plan), 27);
+  L.savePast(db, { ...p, date: '2026-12-14', effort: 5, pain: 0 }); assert.equal(L.pace(db).main.n, 2);
+});
+test('adding an older workout leaves current suggestions alone', () => {
+  const db = freshDb(), p = L.startPast(db, 'A', TUE);
+  L.savePast(db, { ...p, effort: 5, pain: 0 }); L.savePast(db, { ...p, date: '2026-12-14', effort: 9, pain: 6 });
+  assert.equal(db.suggestions.length, 4);
+});

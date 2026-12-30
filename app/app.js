@@ -1,7 +1,7 @@
 import { freshDb, AREAS, BANDS } from './seed.js';
 import * as L from './logic.js';
 
-const VERSION = 7; // keep in step with CACHE in sw.js
+const VERSION = 8; // keep in step with CACHE in sw.js
 const KEY = 'workout-v1';
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -50,7 +50,7 @@ function ask(title, body, yes, fn, danger = true) {
 const route = () => (location.hash.slice(2) || 'today').split('/').map(decodeURIComponent);
 const go = path => { if (location.hash === '#/' + path) render(true); else location.hash = '#/' + path; };
 const TABS = [['today', 'Today'], ['workouts', 'Workouts'], ['history', 'History'], ['profile', 'Profile']];
-const TAB_OF = { edit: 'workouts', versions: 'workouts', log: 'history', library: 'profile', exercise: 'profile' };
+const TAB_OF = { edit: 'workouts', versions: 'workouts', log: 'history', add: 'history', library: 'profile', exercise: 'profile' };
 
 function render(top = false) {
   const [name, arg] = route();
@@ -90,7 +90,7 @@ const plusWalk = v => v.walkMin ? `, plus a ${v.walkMin} min walk` : '';
 function paceHtml() {
   const p = L.pace(db), n = p.main.n, off = Math.round((p.main.x - 1) * 100);
   const text = n < 2
-    ? `The app times your sets and learns how long workouts really take you. It needs ${n ? 'one more timed workout' : 'two timed workouts'} first.`
+    ? `The app times your sets and learns how long workouts really take you. It needs ${n ? 'one more timed workout' : 'two timed workouts'} first. Past workouts you add count if you enter the minutes.`
     : `${Math.abs(off) < 5 ? 'Your main exercises take about as long as the app first guessed.' : `Your main exercises take about ${Math.abs(off)}% ${off > 0 ? 'longer' : 'less time'} than the app first guessed.`} Based on your last ${n} timed workouts.`;
   return `<h2>Your pace</h2><p class="soft">${text}</p><p class="soft small">For the best estimate, tap Done as you finish each set.</p>`;
 }
@@ -112,14 +112,42 @@ function timeHtml(plan, ver, min) {
     ${changes.length ? `<ul class="soft small">${changes.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}${min ? '<p class="soft small">Just for today. Your walk and saved plan stay the same.</p>' : ''}${L.pace(db).main.n >= 2 ? '<p class="soft small">Times are based on your recent workouts.</p>' : ''}</div>`;
 }
 
-function whatHurtHtml(a) {
-  const done = a.steps.map((s, i) => ({ s, i })).filter(x => x.s.log.length || x.s.hurt), any = done.some(x => x.s.hurt);
+function whatHurtHtml(a, act = 'hurt') {
+  const done = a.steps.map((s, i) => ({ s, i })).filter(x => act === 'pastHurt' ? x.s.did : x.s.log.length || x.s.hurt), any = done.some(x => x.s.hurt);
   if (!done.length || !(a.pain > 0 || any)) return '';
-  return `<h2 id="wh">What hurt?</h2><div class="chips" role="group" aria-labelledby="wh">${done.map(({ s, i }) => chip(s.name, !!s.hurt, 'hurt', `data-i="${i}"`)).join('')}</div>
+  return `<h2 id="wh">What hurt?</h2><div class="chips" role="group" aria-labelledby="wh">${done.map(({ s, i }) => chip(s.name, !!s.hurt, act, `data-i="${i}"`)).join('')}</div>
     <p class="soft small" style="margin-top:10px">${any ? 'The app won’t suggest more for these until you do them without pain.' : 'Tap any that hurt. Leave it blank if you’re not sure.'}</p>`;
 }
 
+const scaleHtml = (from, to, val, act) => Array.from({ length: to - from + 1 }, (_, i) => i + from).map(n => `<button data-act="${act}" data-n="${n}" aria-pressed="${val === n}">${n}</button>`).join('');
+const sameDay = p => db.sessions.some(s => s.date === p.date && s.templateId === p.templateId) ? `You already have ${db.templates[p.templateId].name} on this day.` : '';
+let pastOpen = null;
+function pastItem(s, i) {
+  const open = pastOpen === i && s.did, g = s.got, at = `data-i="${i}"`;
+  return `<div class="item"><header><button data-act="pastOpen" ${at} aria-expanded="${open}" ${s.did ? '' : 'disabled'}>${esc(s.name)}<small>${s.did ? `${dose(g, s)}${s.loadType !== 'none' ? `, ${L.fmtLoad(s.loadType, g.load)}` : ''}` : 'Not done'}</small></button>
+    <button class="link" style="flex:none" data-act="pastDid" ${at}>${s.did ? 'Didn’t do it' : 'I did it'}</button></header>
+    ${open ? stepper('Sets', g.sets, 'pastNum', `${at} data-f="sets"`) + stepper(s.unit === 'sec' ? 'Seconds' : 'Reps', g.reps, 'pastNum', `${at} data-f="reps"`) + (s.loadType === 'none' ? '' : stepper('Load', L.fmtLoad(s.loadType, g.load), 'pastNum', `${at} data-f="load"`)) : ''}</div>`;
+}
+
 const screens = {
+  add() {
+    const p = db.past;
+    if (!p) return screens.history();
+    const part = b => p.steps.some(s => s.block === b && s.did), missing = p.effort == null || p.pain == null;
+    return `<button class="link" data-act="pastCancel">Cancel</button><h1>Add a past workout</h1><p class="soft">This starts as your full plan. Change anything that was different.</p>
+    <h2 id="pw">Which workout?</h2><div class="chips" role="group" aria-labelledby="pw">${['A', 'B'].map(id => chip(`${db.templates[id].name}, ${DAYS[db.profile.days[id]]}`, p.templateId === id, 'pastTpl', `data-id="${id}"`)).join('')}</div>
+    <label class="field"><span>Date</span><input type="date" data-change="pastDate" value="${p.date}" max="${L.ymd(new Date())}" required></label><p class="bad" id="sameDay">${esc(sameDay(p))}</p>
+    <h2>What you did</h2><p class="soft small">Tap an exercise to change its sets, reps or load.</p>
+    ${p.steps.map((s, i) => s.block === 'main' ? pastItem(s, i) : '').join('')}
+    <div class="chips" style="margin-top:14px">${chip('Warm-up', part('warmup'), 'pastPart', 'data-b="warmup"')}${chip('Cool-down', part('cooldown'), 'pastPart', 'data-b="cooldown"')}</div>
+    <h2>Time</h2><label class="field"><span>Workout minutes, without the walk</span><input type="number" inputmode="numeric" min="1" max="240" data-change="pastTook" value="${p.tookMin ?? ''}" placeholder="Leave blank if you’re not sure"></label>
+    ${stepper('Walk minutes', p.walkMin, 'pastWalk')}
+    <h2 id="ef">Effort</h2><div class="scale five" role="group" aria-labelledby="ef">${scaleHtml(1, 10, p.effort, 'pastEffort')}</div><div class="ends"><span>Very easy</span><span>All I had</span></div>
+    <h2 id="pa">Pain</h2><div class="scale" role="group" aria-labelledby="pa">${scaleHtml(0, 10, p.pain, 'pastPain')}</div><div class="ends"><span>None</span><span>Worst</span></div>
+    ${whatHurtHtml(p, 'pastHurt')}${p.pain >= L.PAIN_STOP ? '<p class="note warn">Consider telling your PT about this before your next workout.</p>' : ''}
+    <p style="margin-top:22px"><button class="btn big" data-act="pastSave" ${missing ? 'disabled' : ''}>Save workout</button></p>${missing ? '<p class="soft small" style="text-align:center">Pick an effort and a pain score to save.</p>' : ''}`;
+  },
+
   today() {
     const n = L.nextWorkout(db), tpl = db.templates[n.id], plan = L.current(tpl), min = todayMin(), ver = L.planFor(db, n.id, min), other = n.id === 'A' ? 'B' : 'A';
     const when = n.inDays === 0 ? 'Today' : n.inDays === 1 ? 'Tomorrow' : n.date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
@@ -205,8 +233,8 @@ const screens = {
   history() {
     const ss = [...db.sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt)), prog = L.progressList(db), pains = L.painList(db);
     const pt = p => `${amount(p.reps, p.unit)}${p.loadType !== 'none' ? `, ${L.fmtLoad(p.loadType, p.load)}` : ''}`;
-    if (!ss.length) return `<h1>History</h1><p class="soft">Finished workouts will show up here with your pain scores and progress.</p><button class="btn" data-act="go" data-to="today">Go to today’s workout</button>`;
-    return `<h1>History</h1><h2>Workouts</h2><ul class="list">${ss.map(s => `<li><button data-act="go" data-to="log/${esc(s.id)}"><span><b>${niceDate(s.date)}</b><small>${esc(db.templates[s.templateId].name)}, ${s.walkMin} min walk</small></span><span class="end">Pain ${s.pain}<br>Effort ${s.effort}</span></button></li>`).join('')}</ul>
+    if (!ss.length) return `<h1>History</h1><p class="soft">Finished workouts will show up here with your pain scores and progress.</p><div class="stack"><button class="btn" data-act="go" data-to="today">Go to today’s workout</button><button class="btn quiet" data-act="pastStart">Add a past workout</button></div>`;
+    return `<h1>History</h1><p style="margin-top:14px"><button class="btn quiet" data-act="pastStart">Add a past workout</button></p><h2>Workouts</h2><ul class="list">${ss.map(s => `<li><button data-act="go" data-to="log/${esc(s.id)}"><span><b>${niceDate(s.date)}</b><small>${esc(db.templates[s.templateId].name)}, ${s.walkMin} min walk</small></span><span class="end">Pain ${s.pain}<br>Effort ${s.effort}</span></button></li>`).join('')}</ul>
     ${pains.length ? `<h2>Pain by exercise</h2><p class="soft small">Worth showing your PT.</p><ul class="list">${pains.map(r => `<li><div><span><b>${esc(r.name)}</b><small>Last hurt ${niceDate(r.last)}</small></span><span class="end">Hurt ${r.hurt} of ${r.done} ${r.done === 1 ? 'time' : 'times'}${r.latest ? '' : '<br>Fine last time'}</span></div></li>`).join('')}</ul>` : ''}
     ${prog.length ? `<h2>Progress</h2><p class="soft small">Your best set, first time and latest.</p><ul class="list">${prog.map(p => `<li><div><span><b>${esc(p.name)}</b><small>${p.count} ${p.count === 1 ? 'workout' : 'workouts'}</small></span><span class="end">${p.count > 1 ? `${pt(p.first)}<br><b style="color:var(--ink)">${pt(p.last)}</b>` : pt(p.last)}</span></div></li>`).join('')}</ul>` : ''}`;
   },
@@ -214,7 +242,7 @@ const screens = {
   log(id) {
     const s = db.sessions.find(x => x.id === id); if (!s) return screens.history();
     const t = L.timing(s), took = t && Math.round((t.main.real + t.fixed.real) / 60);
-    return `<button class="link" data-act="go" data-to="history">Back</button><h1>${niceDate(s.date)}</h1><p class="soft">${esc(db.templates[s.templateId].name)}, version ${s.version}${s.minutes ? `, fitted to ${s.minutes} min` : ''}</p>
+    return `<button class="link" data-act="go" data-to="history">Back</button><h1>${niceDate(s.date)}</h1><p class="soft">${esc(db.templates[s.templateId].name)}, version ${s.version}${s.minutes ? `, fitted to ${s.minutes} min` : ''}${s.byHand ? ', added by hand' : ''}</p>
     <ul class="list"><li><div><span>Pain</span><b>${s.pain} of 10</b></div></li><li><div><span>Effort</span><b>${s.effort} of 10</b></div></li>${took ? `<li><div><span>Workout time</span><b>${took} min</b></div></li>` : ''}<li><div><span>Walk</span><b>${s.walkMin} min</b></div></li></ul>
     ${L.BLOCKS.map(b => `<section class="block" style="--c:var(--${b})"><h3>${BLOCK[b]}</h3><ul>${s.steps.filter(x => x.block === b).map(x => `<li><span>${esc(x.name)}${x.hurt ? '<br><span class="bad">Hurt</span>' : ''}</span><span>${x.log.length ? x.log.map(l => `${l.side ? `${l.set} ${l.side.toLowerCase()}: ` : ''}${amount(l.reps, x.unit)}${x.loadType !== 'none' ? `, ${L.fmtLoad(x.loadType, l.load)}` : ''}`).join('<br>') : 'Skipped'}</span></li>`).join('')}</ul></section>`).join('')}
     <p style="margin-top:26px"><button class="btn danger" data-act="deleteLog" data-id="${esc(s.id)}">Delete this workout</button></p>`;
@@ -324,6 +352,28 @@ const actions = {
   effort: d => { db.active.effort = +d.n; },
   pain: d => { db.active.pain = +d.n; },
   hurt(d) { const s = db.active.steps[d.i]; s.hurt = !s.hurt; },
+  pastStart() { const today = L.ymd(new Date()); if (db.past?.made !== today) db.past = L.startPast(db, L.nextWorkout(db).id === 'A' ? 'B' : 'A'); pastOpen = null; go('add'); },
+  pastTpl(d) { if (db.past.templateId !== d.id) { const { walkMin, tookMin, effort, pain } = db.past; db.past = { ...L.startPast(db, d.id), tookMin, effort, pain }; pastOpen = null; } },
+  pastOpen(d) { pastOpen = pastOpen === +d.i ? null : +d.i; },
+  pastDid(d) { const s = db.past.steps[d.i]; s.did = !s.did; if (!s.did) s.hurt = false; },
+  pastPart(d) { const ss = db.past.steps.filter(s => s.block === d.b), on = !ss.some(s => s.did); ss.forEach(s => { s.did = on; if (!on) s.hurt = false; }); },
+  pastNum(d) {
+    const s = db.past.steps[d.i], g = s.got, dir = +d.dir;
+    if (d.f === 'sets') g.sets = clamp(g.sets + dir, 1, 10);
+    if (d.f === 'reps') g.reps = s.unit === 'sec' ? clamp(g.reps + dir * 5, 5, 600) : clamp(g.reps + dir, 1, 100);
+    if (d.f === 'load') g.load = L.stepLoad(s.loadType, g.load, dir, db.profile.weights);
+  },
+  pastWalk: d => { db.past.walkMin = clamp(db.past.walkMin + +d.dir, 0, 240); },
+  pastEffort: d => { db.past.effort = +d.n; },
+  pastPain: d => { db.past.pain = +d.n; },
+  pastHurt(d) { const s = db.past.steps[d.i]; s.hurt = !s.hurt; },
+  pastCancel() { db.past = null; go('history'); },
+  pastSave() {
+    const p = db.past;
+    if (!p.date || p.date > L.ymd(new Date())) return toast('Pick a date that isn’t in the future');
+    if (!p.steps.some(s => s.did)) return toast('Mark at least one thing you did');
+    L.savePast(db, p); db.past = null; toast('Workout added'); go('history');
+  },
   endEarly() {
     openSheet(`<h2>End this workout?</h2><p>You can save what you’ve done so far, or throw it away.</p><div class="stack"><button class="btn" data-act="toFinish">Rate and save</button><button class="btn danger" data-act="dropSession">Throw it away</button><button class="btn quiet" data-act="closeSheet">Keep going</button></div>`);
   },
@@ -402,6 +452,9 @@ document.addEventListener('click', ev => {
 });
 document.addEventListener('change', ev => {
   const c = ev.target.dataset.change;
+  // No redraw here: it would close the phone's date picker.
+  if (c === 'pastDate') { db.past.date = ev.target.value; $('#sameDay').textContent = sameDay(db.past); }
+  if (c === 'pastTook') { const n = Math.round(Number(ev.target.value)); db.past.tookMin = n > 0 ? Math.min(n, 240) : null; }
   if (c === 'day') db.profile.days[ev.target.dataset.id] = +ev.target.value;
   if (c) save();
   if (ev.target.name === 'loadType') syncForm();
@@ -464,7 +517,7 @@ navigator.storage?.persist?.();
 // reload into it. Never during a workout or while something is being filled in.
 let updateReady = false;
 function applyUpdate() {
-  if (updateReady && !['session', 'exercise'].includes(route()[0]) && !$('#sheet').open) { updateReady = false; location.reload(); }
+  if (updateReady && !['session', 'exercise', 'add'].includes(route()[0]) && !$('#sheet').open) { updateReady = false; location.reload(); }
 }
 if ('serviceWorker' in navigator) {
   const sw = navigator.serviceWorker, hadOne = !!sw.controller;

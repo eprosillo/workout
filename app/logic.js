@@ -47,8 +47,14 @@ export function timing(session) {
     at: l.at, part: st.block === 'main' ? 'main' : 'fixed',
     expected: workSec(st.unit, l.reps) + (l.side === 'Left' ? 0 : st.rest) + (n ? 0 : SETUP_SEC),
   }))).sort((x, y) => x.at - y.at);
-  if (!sets.length || sets.some(x => !x.at)) return null; // logged before timing existed
   const out = { main: { real: 0, expected: 0 }, fixed: { real: 0, expected: 0 } };
+  if (session.tookMin) { // added by hand: only the total is known, so warm-up and cool-down count as expected
+    for (const x of sets) out[x.part].expected += x.expected;
+    out.fixed.real = Math.min(out.fixed.expected, session.tookMin * 60);
+    out.main.real = session.tookMin * 60 - out.fixed.real;
+    return out;
+  }
+  if (!sets.length || sets.some(x => !x.at)) return null; // no set times to go by
   let prev = Date.parse(session.startedAt);
   for (const x of sets) {
     const gap = (x.at - prev) / 1000;
@@ -67,6 +73,7 @@ export function pace(db) {
   const learn = part => {
     const r = [];
     for (const s of recent) {
+      if (s.tookMin && part === 'fixed') continue;
       const t = timing(s)?.[part];
       if (t && t.expected >= 120 && t.real / t.expected >= .5) r.push(t.real / t.expected);
       if (r.length === 5) break;
@@ -276,6 +283,33 @@ export function painList(db) {
       seen.set(st.exId, row);
     }
   return [...seen.values()].filter(r => r.hurt).sort((a, b) => b.last.localeCompare(a.last) || b.hurt - a.hurt);
+}
+
+// A workout done without the app. It starts as the whole plan done as written
+// (`got` is what she really did) and she changes what was different.
+export function startPast(db, templateId, today = new Date()) {
+  let date = ymd(today); // the latest scheduled day not logged yet, else today
+  for (let off = 0; off < 7; off++) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - off);
+    if (d.getDay() === db.profile.days[templateId] && !db.sessions.some(s => s.templateId === templateId && s.date === ymd(d))) { date = ymd(d); break; }
+  }
+  const { steps, version, walkTarget } = startSession(db, templateId, today);
+  return { made: ymd(today), templateId, version, date, tookMin: null, walkMin: walkTarget, effort: null, pain: null,
+    steps: steps.map(({ now, ...s }) => ({ ...s, did: true, got: { sets: s.sets, reps: s.reps, load: s.load } })) };
+}
+export function savePast(db, p) {
+  const [y, m, d] = p.date.split('-').map(Number), noon = new Date(y, m - 1, d, 12).toISOString();
+  const steps = p.steps.map(({ did, got, ...s }) => {
+    const step = { ...s, log: [], hurt: !!(did && s.hurt) };
+    if (did) while (step.log.length < slots({ ...s, sets: got.sets })) step.log.push({ ...nextSlot(step), reps: got.reps, load: got.load });
+    return step;
+  });
+  const s = { id: uid(), templateId: p.templateId, version: p.version, date: p.date, startedAt: noon, endedAt: noon, byHand: true,
+    tookMin: p.tookMin || null, minutes: null, steps, walkMin: p.walkMin, effort: p.effort, pain: p.pain };
+  const newest = !db.sessions.some(x => x.templateId === s.templateId && x.date > s.date);
+  db.sessions.push(s);
+  if (newest) updateSuggestions(db, s); // an old workout says nothing about what to do next
+  return s;
 }
 
 // First logged vs latest logged, best set of each session.
