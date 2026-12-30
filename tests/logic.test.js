@@ -97,7 +97,7 @@ test('fitting to time: walk, warm-up, cool-down and saved plan never change', ()
     const plan = L.current(db.templates[id]), before = JSON.stringify(db.templates);
     const own = [...L.current(db.templates.A).main, ...L.current(db.templates.B).main];
     let last = 0;
-    for (let m = 15; m <= 60; m += 5) {
+    for (let m = 10; m <= 60; m += 5) {
       const v = L.planFor(db, id, m), est = L.estimateMinutes(db, v);
       assert.deepEqual([v.warmup, v.cooldown, v.walkMin], [plan.warmup, plan.cooldown, 15]);
       assert.ok(est <= m, `${id} ${m} got ${est}`);
@@ -125,4 +125,61 @@ test('a comfortable short day keeps earlier suggestions, a painful one clears th
     L.updateSuggestions(db, { ...a, effort: 4, pain }); return db.suggestions.length;
   };
   assert.deepEqual([run(0), run(6)], [4, 0]);
+});
+
+// A finished workout where main sets take `x` times as long as expected.
+function timed(db, x, day = 1, tweak = () => {}) {
+  const start = new Date(2026, 10, day, 9), a = L.startSession(db, 'A', start);
+  let at = start.getTime();
+  for (const s of a.steps) while (!L.isDone(s)) {
+    const slot = L.nextSlot(s), first = !s.log.length;
+    const sec = s.reps * (s.unit === 'sec' ? 1 : L.REP_SEC) + (slot.side === 'Left' ? 0 : s.rest) + (first ? L.SETUP_SEC : 0);
+    at += sec * 1000 * (s.block === 'main' ? x : 1);
+    s.log.push({ ...slot, reps: s.reps, load: s.load, at });
+  }
+  tweak(a);
+  return { ...a, walkMin: 15, effort: 5, pain: 0, endedAt: new Date(at + 36e5).toISOString() };
+}
+const near = (a, b, e = .02) => assert.ok(Math.abs(a - b) < e, `${a} vs ${b}`);
+
+test('pace needs two timed workouts, then changes the estimate and the fit', () => {
+  const db = freshDb(), plan = L.current(db.templates.A), base = L.estimateMinutes(db, plan), short = L.planFor(db, 'A', 20);
+  db.sessions.push(timed(db, 1.5, 1));
+  assert.equal(L.estimateMinutes(db, plan), base);
+  db.sessions.push(timed(db, 1.5, 2));
+  near(L.pace(db).main.x, 1.5); near(L.pace(db).fixed.x, 1);
+  assert.equal(L.estimateMinutes(db, plan), 27);
+  const fit = L.planFor(db, 'A', 20);
+  assert.ok(L.estimateMinutes(db, fit) <= 20);
+  assert.ok(fit.main.reduce((n, i) => n + i.sets, 0) < short.main.reduce((n, i) => n + i.sets, 0));
+});
+test('pace uses the middle of the last five, so one odd day does not matter', () => {
+  const db = freshDb();
+  [2, 2, 1.2, 1.2, 1.9, 1.2, 1.2].forEach((x, i) => db.sessions.push(timed(db, x, i + 1)));
+  near(L.pace(db).main.x, 1.2); assert.equal(L.pace(db).main.n, 5);
+});
+test('interruptions, untimed and ticked-off workouts do not skew pace', () => {
+  const db = freshDb();
+  db.sessions.push(timed(db, 1, 1, a => { // phone put away for 40 minutes mid-workout
+    const l = a.steps.flatMap(s => s.log); l.slice(12).forEach(x => x.at += 24e5); }));
+  db.sessions.push(timed(db, 1, 2));
+  near(L.pace(db).main.x, 1, .06);
+  db.sessions.push(timed(db, 1, 3, a => a.steps.forEach(s => s.log.forEach(l => delete l.at))));
+  db.sessions.push(timed(db, .05, 4));
+  assert.equal(L.pace(db).main.n, 2);
+});
+test('workout time leaves out the walk', () => {
+  const db = freshDb(), t = L.timing(timed(db, 1));
+  assert.equal(Math.round((t.main.real + t.fixed.real) / 60), L.estimateMinutes(db, L.current(db.templates.A)));
+});
+test('her Monday is estimated at the 20 minutes it really took', () => {
+  const db = freshDb(); assert.equal(L.estimateMinutes(db, L.current(db.templates.A)), 20);
+});
+test('an installed app gets the corrected rest once, as a new version', () => {
+  const db = freshDb(); delete db.restChecked;
+  for (const t of Object.values(db.templates)) t.versions[0].main.forEach(i => { i.rest = 60; });
+  db.templates.A.versions[0].main[1].rest = 90;
+  L.correctRest(db); L.correctRest(db);
+  assert.deepEqual(L.current(db.templates.A).main.map(i => i.rest), [20, 90, 20, 20]);
+  assert.deepEqual([db.templates.A.versions.length, db.templates.A.versions[0].main[0].rest], [2, 60]);
 });

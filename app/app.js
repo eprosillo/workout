@@ -12,6 +12,7 @@ let db, loadFailed = false;
 try {
   const raw = localStorage.getItem(KEY);
   db = raw ? L.checkBackup(JSON.parse(raw)) : freshDb();
+  L.correctRest(db);
 } catch { loadFailed = true; db = freshDb(); }
 
 function save() {
@@ -84,6 +85,13 @@ function suggestionsHtml() {
 }
 
 const plusWalk = v => v.walkMin ? `, plus a ${v.walkMin} min walk` : '';
+function paceHtml() {
+  const p = L.pace(db), n = p.main.n, off = Math.round((p.main.x - 1) * 100);
+  const text = n < 2
+    ? `The app times your sets and learns how long workouts really take you. It needs ${n ? 'one more timed workout' : 'two timed workouts'} first.`
+    : `${Math.abs(off) < 5 ? 'Your main exercises take about as long as the app first guessed.' : `Your main exercises take about ${Math.abs(off)}% ${off > 0 ? 'longer' : 'less time'} than the app first guessed.`} Based on your last ${n} timed workouts.`;
+  return `<h2>Your pace</h2><p class="soft">${text}</p><p class="soft small">For the best estimate, tap Done as you finish each set.</p>`;
+}
 const todayMin = () => db.today?.date === L.ymd(new Date()) ? db.today.min : null;
 function timeHtml(plan, ver, min) {
   const full = L.estimateMinutes(db, plan), est = L.estimateMinutes(db, ver), changes = [];
@@ -97,9 +105,9 @@ function timeHtml(plan, ver, min) {
     if (est > min) changes.push(`This is as short as it gets, about ${est} min`);
     if (min - est > 5 && !off.length && !fewer.length) changes.push(`That’s everything that fits from both workouts, about ${est} min`);
   }
-  return `<div class="card time"><h2 id="tm">How long do you want to work out today?</h2><div class="chips" role="group" aria-labelledby="tm">${chip(`Full plan, ${full} min`, !min, 'time', 'data-min=""')}${[15, 20, 30, 45].map(m => chip(`${m} min`, min === m, 'time', `data-min="${m}"`)).join('')}</div>
+  return `<div class="card time"><h2 id="tm">How long do you want to work out today?</h2><div class="chips" role="group" aria-labelledby="tm">${chip(`Full plan, ${full} min`, !min, 'time', 'data-min=""')}${[10, 15, 30, 45].map(m => chip(`${m} min`, min === m, 'time', `data-min="${m}"`)).join('')}</div>
     ${stepper('Minutes', min ?? full, 'timeStep', `data-from="${min ?? full}"`)}
-    ${changes.length ? `<ul class="soft small">${changes.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}${min ? '<p class="soft small">Just for today. Your walk and saved plan stay the same.</p>' : ''}</div>`;
+    ${changes.length ? `<ul class="soft small">${changes.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}${min ? '<p class="soft small">Just for today. Your walk and saved plan stay the same.</p>' : ''}${L.pace(db).main.n >= 2 ? '<p class="soft small">Times are based on your recent workouts.</p>' : ''}</div>`;
 }
 
 const screens = {
@@ -193,8 +201,9 @@ const screens = {
 
   log(id) {
     const s = db.sessions.find(x => x.id === id); if (!s) return screens.history();
+    const t = L.timing(s), took = t && Math.round((t.main.real + t.fixed.real) / 60);
     return `<button class="link" data-act="go" data-to="history">Back</button><h1>${niceDate(s.date)}</h1><p class="soft">${esc(db.templates[s.templateId].name)}, version ${s.version}${s.minutes ? `, fitted to ${s.minutes} min` : ''}</p>
-    <ul class="list"><li><div><span>Pain</span><b>${s.pain} of 10</b></div></li><li><div><span>Effort</span><b>${s.effort} of 10</b></div></li><li><div><span>Walk</span><b>${s.walkMin} min</b></div></li></ul>
+    <ul class="list"><li><div><span>Pain</span><b>${s.pain} of 10</b></div></li><li><div><span>Effort</span><b>${s.effort} of 10</b></div></li>${took ? `<li><div><span>Workout time</span><b>${took} min</b></div></li>` : ''}<li><div><span>Walk</span><b>${s.walkMin} min</b></div></li></ul>
     ${L.BLOCKS.map(b => `<section class="block" style="--c:var(--${b})"><h3>${BLOCK[b]}</h3><ul>${s.steps.filter(x => x.block === b).map(x => `<li><span>${esc(x.name)}</span><span>${x.log.length ? x.log.map(l => `${l.side ? `${l.set} ${l.side.toLowerCase()}: ` : ''}${amount(l.reps, x.unit)}${x.loadType !== 'none' ? `, ${L.fmtLoad(x.loadType, l.load)}` : ''}`).join('<br>') : 'Skipped'}</span></li>`).join('')}</ul></section>`).join('')}
     <p style="margin-top:26px"><button class="btn danger" data-act="deleteLog" data-id="${esc(s.id)}">Delete this workout</button></p>`;
   },
@@ -208,6 +217,7 @@ const screens = {
     <h2>Equipment</h2><div class="chips">${chip('Bands', p.equipment.includes('bands'), 'equip', 'data-t="bands"')}${chip('Dumbbells', p.equipment.includes('dumbbells'), 'equip', 'data-t="dumbbells"')}</div>
     <h2>Weekly schedule</h2><div class="card">${['A', 'B'].map(id => `<label class="field" style="margin-top:0"><span>${esc(db.templates[id].name)}</span><select data-change="day" data-id="${id}">${options(DAYS.map((d, i) => [i, d]), p.days[id])}</select></label>`).join('')}
     ${stepper('Usual length', `${p.targetMin} min`, 'target')}<p class="soft small" style="margin:0">Without the walk. Used when the app generates a workout.</p></div>
+    ${paceHtml()}
     <h2>Dumbbells</h2><p class="soft">Load changes move between these weights.</p><div class="chips">${p.weights.map(w => `<button class="chip" data-act="dropWeight" data-w="${esc(w)}" aria-label="Remove ${esc(w)} lb">${esc(w)} lb ×</button>`).join('')}<button class="chip" data-act="addWeight">Add a weight</button></div>
     <h2>Exercises</h2><button class="btn quiet" data-act="go" data-to="library">Open exercise library</button>
     <h2>Your data</h2><p class="soft">Everything stays on this phone. Export a backup now and then, because deleting the app deletes its data.</p>
@@ -281,7 +291,7 @@ const actions = {
   closeSheet,
   confirmYes() { closeSheet(); onConfirm(); save(); render(); },
   time(d) { db.today = { date: L.ymd(new Date()), min: +d.min || null }; },
-  timeStep(d) { const n = +d.from, up = +d.dir > 0; db.today = { date: L.ymd(new Date()), min: clamp((up ? Math.floor(n / 5) + 1 : Math.ceil(n / 5) - 1) * 5, 15, 60) }; },
+  timeStep(d) { const n = +d.from, up = +d.dir > 0; db.today = { date: L.ymd(new Date()), min: clamp((up ? Math.floor(n / 5) + 1 : Math.ceil(n / 5) - 1) * 5, 10, 60) }; },
   start(d) { wake(); if (!db.active) db.active = L.startSession(db, d.id, new Date(), todayMin()); go('session'); },
 
   nowReps(d) { const s = db.active.steps[db.active.i]; s.now.reps = clamp(s.now.reps + d.dir * (s.unit === 'sec' ? 5 : 1), s.unit === 'sec' ? 5 : 0, 600); },
@@ -289,7 +299,7 @@ const actions = {
   setDone() {
     wake();
     const a = db.active, s = a.steps[a.i], slot = L.nextSlot(s);
-    s.log.push({ ...slot, reps: s.now.reps, load: s.now.load });
+    s.log.push({ ...slot, reps: s.now.reps, load: s.now.load, at: Date.now() });
     const restNow = s.rest && slot.side !== 'Left' && !L.isDone(s);
     a.timer = restNow ? { kind: 'rest', endsAt: Date.now() + s.rest * 1000 } : null;
   },
@@ -323,7 +333,7 @@ const actions = {
     if (d.f === 'load') i.load = L.stepLoad(e.loadType, i.load, dir, db.profile.weights);
     if (d.f === 'sets') i.sets = clamp(i.sets + dir, 1, 10);
     if (d.f === 'reps') i.reps = e.unit === 'sec' ? clamp(i.reps + dir * 5, 5, 600) : clamp(i.reps + dir, 1, 100);
-    if (d.f === 'rest') i.rest = clamp(i.rest + dir * 15, 0, 300);
+    if (d.f === 'rest') i.rest = clamp(i.rest + dir * 5, 0, 300);
   },
   editWalk(d) { const x = draft(d.id); x.walkMin = clamp(x.walkMin + +d.dir, 0, 120); },
   move(d) { const l = draft(d.id)[d.b], n = +d.n, m = n + +d.dir; [l[n], l[m]] = [l[m], l[n]]; },
@@ -418,7 +428,7 @@ $('#importFile').addEventListener('change', async ev => {
   const file = ev.target.files[0]; ev.target.value = ''; if (!file) return;
   try {
     const data = L.checkBackup(JSON.parse(await file.text()));
-    ask('Replace everything with this backup?', `Finished workouts in it: ${data.sessions.length}. What’s in the app now will be replaced.`, 'Replace', () => { db = data; loadFailed = false; toast('Backup imported'); go('today'); });
+    ask('Replace everything with this backup?', `Finished workouts in it: ${data.sessions.length}. What’s in the app now will be replaced.`, 'Replace', () => { db = data; L.correctRest(db); loadFailed = false; toast('Backup imported'); go('today'); });
   } catch { toast('That file is not a backup from this app.'); }
 });
 
