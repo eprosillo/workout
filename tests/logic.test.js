@@ -362,3 +362,14 @@ test('version 9 strength days carry over', () => {
   L.upgrade(db); L.upgrade(db);
   assert.deepEqual([L.daysOn(db, '2026-12-29'), db.profile.days], [{ A: [2], B: [6] }, undefined]);
 });
+
+const { FIGURES, figure } = await import('../app/figures.js');
+test('every main exercise and swap option has a sketch with two poses and two cues', () => {
+  const db = freshDb(), ids = db.exercises.filter(e => e.area !== 'Mobility').map(e => e.id);
+  assert.ok(ids.length > 20);
+  for (const id of ids) {
+    assert.deepEqual([FIGURES[id]?.pose.length, FIGURES[id]?.cue.length], [2, 2], id);
+    for (const sq of [true, false]) for (const n of [0, 1]) assert.doesNotMatch(figure(id, n, sq), /NaN|undefined|Infinity/, id);
+  }
+  assert.deepEqual(Object.keys(FIGURES).filter(id => !ids.includes(id)), []);
+});
