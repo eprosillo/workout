@@ -7,6 +7,7 @@ export const WEIGHTS = [5, 7, 10]; // dumbbells she uses, in lb
 // Her Monday took 20 min without the walk, which leaves about 20 sec after each set.
 export const REST = 20;
 export const AREAS = ['Glutes', 'Legs', 'Back', 'Chest', 'Shoulders', 'Arms', 'Core', 'Mobility'];
+export const ACTIVITIES = ['Walk', 'Jog', 'Run', 'Elliptical', 'Bike', 'Swim', 'Yoga', 'Stretching'];
 export const TAGS = ['Deep knee bend', 'Kneeling', 'Overhead', 'Lower back load', 'Twisting', 'Wrist load', 'Single-leg balance', 'Lying face up'];
 
 // tags: what the move involves. It conflicts when the same tag is on in her profile.
@@ -66,6 +67,8 @@ const it = (exId, sets, reps, rest = 0) =>
 const warmup = () => ['cat-cow', 'glute-bridge', 'bird-dog'].map(id => it(id, 1, 60));
 const cooldown = () => ['spine-rotation', 'childs-pose', 'happy-baby', 'butterfly', 'hands-to-feet'].map(id => it(id, 1, 30));
 
+const local = t => { const d = new Date(t); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+
 export function freshDb(now = new Date().toISOString()) {
   const tpl = (id, name, main) => ({
     id, name,
@@ -89,6 +92,11 @@ export function freshDb(now = new Date().toISOString()) {
       B: tpl('B', 'Workout B', [it('hip-thrust', 3, 10, REST), it('squat', 3, 8, REST), it('windmill', 3, 8, REST), it('bicep-curl', 3, 8, REST)]),
     },
     drafts: {},
+    since: local(now), // days before this never count as missed
+    plan: [], // other activities: weekly { day, from, to } or one-off { date }
+    activities: [], // what she did
+    notes: {}, // one per day
+    skips: {}, // { date: [plan or template id] }
     sessions: [],
     suggestions: [],
     active: null,

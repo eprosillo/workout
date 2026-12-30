@@ -7,6 +7,8 @@ export const PAIN_STOP = 4; // from here on, nothing goes up and the PT note sho
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 export const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// Timers store a start time, not a count, so they stay right while the phone is locked.
+export const elapsed = (t, now = Date.now()) => t.ms + (t.since ? now - t.since : 0);
 export const current = tpl => tpl.versions[tpl.versions.length - 1];
 export const exById = (db, id) => db.exercises.find(e => e.id === id);
 
@@ -39,14 +41,16 @@ export function newItem(ex) {
 export const REP_SEC = 3, SETUP_SEC = 5;
 const workSec = (unit, reps) => reps * (unit === 'sec' ? 1 : REP_SEC);
 
+const setTimes = session => session.steps.flatMap(st => st.log.map((l, n) => ({
+  at: l.at, part: st.block === 'main' ? 'main' : 'fixed',
+  expected: workSec(st.unit, l.reps) + (l.side === 'Left' ? 0 : st.rest) + (n ? 0 : SETUP_SEC),
+})));
+
 // Real time per part of a finished workout, from when each set was tapped Done.
 // It runs from Start to the last set, so the walk and the ratings never count.
 // A gap over 5 minutes is an interruption and counts as the expected time.
 export function timing(session) {
-  const sets = session.steps.flatMap(st => st.log.map((l, n) => ({
-    at: l.at, part: st.block === 'main' ? 'main' : 'fixed',
-    expected: workSec(st.unit, l.reps) + (l.side === 'Left' ? 0 : st.rest) + (n ? 0 : SETUP_SEC),
-  }))).sort((x, y) => x.at - y.at);
+  const sets = setTimes(session).sort((x, y) => x.at - y.at);
   const out = { main: { real: 0, expected: 0 }, fixed: { real: 0, expected: 0 } };
   if (session.tookMin) { // added by hand: only the total is known, so warm-up and cool-down count as expected
     for (const x of sets) out[x.part].expected += x.expected;
@@ -193,12 +197,90 @@ export function saveVersion(tpl, draft, note, now = new Date().toISOString()) {
   return ver;
 }
 
+/* ---------- the week ---------- */
+export const parseYmd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+export const addDays = (s, n) => { const d = parseYmd(s); d.setDate(d.getDate() + n); return ymd(d); };
+export const dayOf = s => parseYmd(s).getDay();
+export function weekOf(date) { // Monday to Sunday
+  const mon = addDays(date, -((dayOf(date) + 6) % 7));
+  return Array.from({ length: 7 }, (_, i) => addDays(mon, i));
+}
+const doneInWeek = (db, id, date) => { const w = weekOf(date); return db.sessions.find(s => s.templateId === id && s.date >= w[0] && s.date <= w[6]); };
+const isSkipped = (db, id, date) => !!db.skips?.[date]?.includes(id);
+
+// Whole workout including its walk. Falls back to the expected time if it wasn't timed.
+export function sessionMinutes(s) {
+  const t = timing(s), sec = t ? t.main.real + t.fixed.real : setTimes(s).reduce((n, x) => n + x.expected, 0);
+  return Math.round(sec / 60) + (s.walkMin || 0);
+}
+
+// Everything on one day. Planned items carry a status: planned, done, moved (a
+// strength workout done on another day that week), skipped or missed.
+// `extra` is what she did that wasn't planned.
+export function dayItems(db, date, today = ymd(new Date())) {
+  const sessions = db.sessions.filter(s => s.date === date), logs = db.activities.filter(a => a.date === date);
+  const open = id => isSkipped(db, id, date) ? 'skipped' : date < today ? 'missed' : 'planned';
+  const planned = [];
+  for (const id of ['A', 'B']) {
+    if (db.profile.days[id] !== dayOf(date)) continue;
+    const n = sessions.findIndex(s => s.templateId === id);
+    if (n >= 0) { planned.push({ kind: 'strength', id, status: 'done', session: sessions.splice(n, 1)[0] }); continue; }
+    const other = doneInWeek(db, id, date);
+    if (other) planned.push({ kind: 'strength', id, status: 'moved', session: other });
+    else if (date >= db.since || isSkipped(db, id, date)) planned.push({ kind: 'strength', id, status: open(id) });
+  }
+  for (const p of db.plan) {
+    if (p.date ? p.date !== date : p.day !== dayOf(date) || date < p.from || (p.to && date > p.to)) continue;
+    const n = logs.findIndex(a => a.type === p.type);
+    if (n >= 0) planned.push({ kind: 'activity', id: p.id, plan: p, status: 'done', log: logs.splice(n, 1)[0] });
+    else planned.push({ kind: 'activity', id: p.id, plan: p, status: open(p.id) });
+  }
+  return { planned, extra: [...sessions.map(session => ({ kind: 'strength', id: session.templateId, session })), ...logs.map(log => ({ kind: 'activity', log }))] };
+}
+
+export function weekSummary(db, date, today) {
+  const days = weekOf(date), planned = days.flatMap(d => dayItems(db, d, today).planned).filter(i => i.status !== 'skipped');
+  const inWeek = x => x.date >= days[0] && x.date <= days[6];
+  const by = new Map(), add = (k, n) => by.set(k, (by.get(k) || 0) + n);
+  for (const s of db.sessions.filter(inWeek)) { const all = sessionMinutes(s), w = s.walkMin || 0; if (all - w) add('Strength', all - w); if (w) add('Walk', w); }
+  for (const a of db.activities.filter(inWeek)) add(a.type, a.min);
+  return { planned: planned.length, done: planned.filter(i => ['done', 'moved'].includes(i.status)).length,
+    minutes: [...by.values()].reduce((a, b) => a + b, 0), by: [...by].sort((a, b) => b[1] - a[1]) };
+}
+
+// Ends a plan from `date` on. Earlier weeks keep it.
+export function removePlan(db, id, date) {
+  const p = db.plan.find(x => x.id === id);
+  if (!p) return;
+  if (p.date || p.from >= date) db.plan = db.plan.filter(x => x.id !== id);
+  else p.to = addDays(date, -1);
+}
+export function savePlan(db, { id, type, min, date, repeat }, today = ymd(new Date())) {
+  const start = date < today ? today : date;
+  if (id) removePlan(db, id, start);
+  db.plan.push(repeat ? { id: uid(), type, min, day: dayOf(date), from: start } : { id: uid(), type, min, date });
+}
+export function saveActivity(db, { id, type, min, distance, effort, pain, date }) {
+  const a = { id: id || uid(), type, min, distance: distance || null, effort: effort ?? null, pain: pain ?? null, date };
+  const n = db.activities.findIndex(x => x.id === id);
+  if (n < 0) db.activities.push(a); else db.activities[n] = a;
+}
+export function toggleSkip(db, id, date) {
+  const l = db.skips[date] || [];
+  db.skips[date] = l.includes(id) ? l.filter(x => x !== id) : [...l, id];
+  if (!db.skips[date].length) delete db.skips[date];
+}
+// Adds what newer versions need to data saved by older ones.
+export function upgrade(db, today = ymd(new Date())) {
+  correctRest(db);
+  db.since ??= today; db.plan ??= []; db.activities ??= []; db.notes ??= {}; db.skips ??= {};
+}
+
 export function nextWorkout(db, today = new Date()) {
-  for (let off = 0; off <= 7; off++) {
+  for (let off = 0; off <= 14; off++) {
     const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + off);
     for (const id of ['A', 'B']) {
-      const done = db.sessions.some(s => s.templateId === id && s.date === ymd(d));
-      if (db.profile.days[id] === d.getDay() && !done) return { id, date: d, inDays: off };
+      if (db.profile.days[id] === d.getDay() && !doneInWeek(db, id, ymd(d)) && !isSkipped(db, id, ymd(d))) return { id, date: d, inDays: off };
     }
   }
   return { id: 'A', date: today, inDays: 0 };
@@ -282,6 +364,13 @@ export function painList(db) {
       if (st.hurt) { row.hurt++; row.last = s.date; }
       seen.set(st.exId, row);
     }
+  for (const a of [...db.activities].sort((x, y) => x.date.localeCompare(y.date))) {
+    if (a.pain == null) continue;
+    const key = `activity:${a.type}`, row = seen.get(key) || { exId: key, name: a.type, hurt: 0, done: 0, last: null };
+    row.done++; row.latest = a.pain > 0;
+    if (a.pain > 0) { row.hurt++; row.last = a.date; }
+    seen.set(key, row);
+  }
   return [...seen.values()].filter(r => r.hurt).sort((a, b) => b.last.localeCompare(a.last) || b.hurt - a.hurt);
 }
 
@@ -336,12 +425,16 @@ export function toCsv(db) {
     const sets = s.steps.flatMap(st => (st.log.length || !st.hurt ? st.log : [{ set: '', side: '', reps: 0, load: st.load }]).map(l => [...head, st.block, st.name, l.set, l.side, l.reps, st.unit, fmtLoad(st.loadType, l.load), ...tail, st.hurt ? 'yes' : 'no']));
     rows.push(...(sets.length ? sets : [[...head, 'walk', '', '', '', '', '', '', ...tail, '']]));
   }
+  for (const a of db.activities) rows.push([a.date, '', '', 'activity', a.type, '', '', a.min, 'min', a.distance ? `${a.distance} mi` : '', '', a.effort, a.pain, a.pain == null ? '' : a.pain > 0 ? 'yes' : 'no']);
+  for (const [d, text] of Object.entries(db.notes)) rows.push([d, '', '', 'note', text, '', '', '', '', '', '', '', '', '']);
+  const head = rows.shift(); rows.sort((x, y) => x[0].localeCompare(y[0])); rows.unshift(head);
   return rows.map(r => r.map(q).join(',')).join('\n');
 }
 
 export function checkBackup(d) {
   const ok = d && d.schema === 1 && d.profile && Array.isArray(d.profile.limits) && Array.isArray(d.exercises) &&
     Array.isArray(d.sessions) && Array.isArray(d.suggestions) && d.drafts &&
+    ['plan', 'activities'].every(k => d[k] === undefined || Array.isArray(d[k])) &&
     ['A', 'B'].every(k => d.templates?.[k]?.versions?.length &&
       d.templates[k].versions.every(v => BLOCKS.every(b => Array.isArray(v[b]) && v[b].every(i => d.exercises.some(e => e.id === i.exId)))));
   if (!ok) throw new Error('That file is not a backup from this app.');
