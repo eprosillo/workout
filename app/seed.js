@@ -9,7 +9,7 @@ export const WEIGHTS = [5, 7, 10]; // dumbbells she uses, in lb
 // Her Monday took 20 min without the walk, which leaves about 20 sec after each set.
 export const REST = 20;
 export const AREAS = ['Glutes', 'Legs', 'Back', 'Chest', 'Shoulders', 'Arms', 'Core', 'Mobility'];
-export const ACTIVITIES = ['Walk', 'Jog', 'Run', 'Elliptical', 'Bike', 'Swim', 'Yoga', 'Stretching'];
+export const ACTIVITIES = ['Walk', 'Jog', 'Run', 'Elliptical', 'Bike', 'Swim', 'Yoga', 'Stretching', 'Long walk', 'Hike', 'Uphill walk', 'Walk and jog', 'Pilates'];
 export const CARDIO = ACTIVITIES.slice(0, 6);
 export const TAGS = ['Deep knee bend', 'Kneeling', 'Overhead', 'Lower back load', 'Twisting', 'Wrist load', 'Single-leg balance', 'Lying face up'];
 
@@ -43,6 +43,9 @@ export const EXERCISES = [
   ex('lateral-walk', 'Banded side step', 'Glutes', 'bands', 'band', 1, [], side),
   ex('split-squat', 'Split squat', 'Legs', 'dumbbells', 'lb', 5, ['Deep knee bend', 'Single-leg balance'], side),
   ex('rdl', 'Romanian deadlift', 'Legs', 'dumbbells', 'lb', 10, ['Lower back load']),
+  ex('good-morning', 'Good morning', 'Legs', 'none', 'none', 0, ['Lower back load']),
+  ex('floor-deadlift', 'Deadlift from the floor', 'Legs', 'dumbbells', 'lb', 20, ['Lower back load']),
+  ex('trap-deadlift', 'Trap bar deadlift', 'Legs', 'gym', 'bar', 45, ['Lower back load']),
   ex('single-leg-rdl', 'Single-leg deadlift', 'Legs', 'dumbbells', 'lb', 5, ['Lower back load', 'Single-leg balance'], side),
   ex('band-curl', 'Seated wall band hamstring curl', 'Legs', 'wall', 'wall', 1, [], side),
   ex('db-row', 'One-arm dumbbell row', 'Back', 'dumbbells', 'lb', 10, ['Lower back load'], side),
@@ -92,6 +95,7 @@ export function freshDb(now = new Date().toISOString()) {
     schema: 1,
     restChecked: true,
     wallBands: true,
+    hingePath: true,
     profile: {
       goals: ['General fitness', 'Strength', 'Weight loss'],
       equipment: ['bands', 'wall', 'dumbbells'],
@@ -111,6 +115,15 @@ export function freshDb(now = new Date().toISOString()) {
     plan: [], // other activities: weekly { day, from, to } or one-off { date }
     activities: [], // what she did
     notes: {}, // one per day
+    moves: [], // strength workouts moved within one week: { id, from, to }
+    hike: null, // the hiking plan, once she starts it (see hike.js)
+    checkins: {}, // daily check-in, one per day
+    light: null, // a lighter week after a setback: { from, to, closed }
+    lastChange: null, // the last time a workout got harder
+    range10: true,
+    lastBackup: null, // day of the last backup
+    backupLater: null, // no reminder before this day
+    about: {}, // health and food notes she keeps herself; only on her phone
     skips: {}, // { date: [plan or template id] }
     sessions: [],
     suggestions: [],

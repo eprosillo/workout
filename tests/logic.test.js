@@ -57,8 +57,8 @@ test('saving appends a version and leaves the original alone', () => {
 });
 test('progression only after a complete, comfortable workout', () => {
   const db = freshDb();
-  assert.equal(L.progressionFor(db, finished(db)).length, 4);
-  assert.equal(L.progressionFor(db, finished(db, 'A', { effort: 7 })).length, 0);
+  assert.deepEqual(L.progressionFor(db, finished(db)).map(s => s.exId), ['hip-thrust', 'single-leg-sts']); // no dead bug, no heavier dumbbell for the press
+  assert.equal(L.progressionFor(db, finished(db, 'A', { effort: 8 })).length, 0);
   assert.equal(L.progressionFor(db, finished(db, 'A', { pain: 3 })).length, 0);
   const s = finished(db); s.steps.find(x => x.exId === 'hip-thrust').log.pop();
   assert.ok(!L.progressionFor(db, s).some(x => x.exId === 'hip-thrust'));
@@ -68,7 +68,7 @@ test('accepting a suggestion makes one new version with one change', () => {
   db.suggestions = L.progressionFor(db, finished(db));
   L.acceptSuggestion(db, db.suggestions.find(s => s.exId === 'hip-thrust').id, 'load');
   const hip = L.current(db.templates.A).main[0];
-  assert.deepEqual([hip.load, hip.reps, db.templates.A.versions.length, db.suggestions.length], [7, 10, 2, 3]);
+  assert.deepEqual([hip.load, hip.reps, db.templates.A.versions.length, db.suggestions.length], [7, 6, 2, 1]);
 });
 test('CSV and backup', () => {
   const db = freshDb(); db.sessions.push(finished(db));
@@ -90,7 +90,8 @@ test('her routine matches what she gave', () => {
 test('loads only move between dumbbells she owns', () => {
   assert.deepEqual([[5, 1], [7, 1], [10, 1], [7, -1], [5, -1]].map(([l, d]) => L.stepLoad('lb', l, d)), [7, 10, 10, 5, 0]);
   const db = freshDb();
-  assert.equal(L.progressionFor(db, finished(db)).find(s => s.exId === 'chest-press').toLoad, null);
+  assert.ok(!L.progressionFor(db, finished(db)).some(s => s.exId === 'chest-press'));
+  db.profile.weights.push(15); assert.equal(L.progressionFor(db, finished(db)).find(s => s.exId === 'chest-press').toLoad, 15);
 });
 test('fitting to time: walk, warm-up, cool-down and saved plan never change', () => {
   const db = freshDb();
@@ -125,7 +126,7 @@ test('a comfortable short day keeps earlier suggestions, a painful one clears th
     for (const s of a.steps) while (!L.isDone(s)) s.log.push({ ...L.nextSlot(s), reps: s.reps, load: s.load });
     L.updateSuggestions(db, { ...a, effort: 4, pain }); return db.suggestions.length;
   };
-  assert.deepEqual([run(0), run(6)], [4, 0]);
+  assert.deepEqual([run(0), run(6)], [2, 0]);
 });
 
 // A finished workout where main sets take `x` times as long as expected.
@@ -192,11 +193,11 @@ test('the app and its offline copy have the same version number', () => {
 const hurting = (db, ids, over, id = 'A') => { const s = finished(db, id, over); s.steps.forEach(x => { if (ids.includes(x.exId)) x.hurt = true; }); return s; };
 test('a marked exercise is held back and the others still progress', () => {
   const db = freshDb(), names = s => L.progressionFor(db, s).map(x => x.exId);
-  assert.deepEqual(names(hurting(db, ['hip-thrust'], { pain: 3 })), ['single-leg-sts', 'dead-bug', 'chest-press']);
-  assert.deepEqual(names(hurting(db, ['hip-thrust'], { pain: 0 })), ['single-leg-sts', 'dead-bug', 'chest-press']);
+  assert.deepEqual(names(hurting(db, ['hip-thrust'], { pain: 3 })), ['single-leg-sts']);
+  assert.deepEqual(names(hurting(db, ['hip-thrust'], { pain: 0 })), ['single-leg-sts']);
   assert.deepEqual(names(hurting(db, [], { pain: 3 })), []);
   assert.deepEqual(names(hurting(db, ['hip-thrust'], { pain: 4 })), []);
-  assert.deepEqual(names(hurting(db, ['hip-thrust'], { pain: 3, effort: 7 })), []);
+  assert.deepEqual(names(hurting(db, ['hip-thrust'], { pain: 3, effort: 8 })), []);
 });
 test('pain on one day drops the waiting suggestion for that exercise on the other day too', () => {
   const db = freshDb();
@@ -224,7 +225,7 @@ test('a past workout starts as the plan on the last scheduled day', () => {
   assert.deepEqual(s.steps.find(x => x.exId === 'hip-thrust').log.map(l => [l.set, l.side, l.reps, l.load]),
     [[1, 'Left', 10, 5], [1, 'Right', 10, 5], [2, 'Left', 10, 5], [2, 'Right', 10, 5], [3, 'Left', 10, 5], [3, 'Right', 10, 5]]);
   assert.equal(L.ymd(new Date(s.startedAt)), '2026-12-28');
-  assert.equal(db.suggestions.length, 4);
+  assert.equal(db.suggestions.length, 2);
   assert.notEqual(L.startPast(db, 'A', TUE).date, '2026-12-28');
 });
 test('her changes are logged against the plan, and hold back what she did not finish', () => {
@@ -245,7 +246,7 @@ test('the minutes she enters teach the app her pace', () => {
 test('adding an older workout leaves current suggestions alone', () => {
   const db = freshDb(), p = L.startPast(db, 'A', TUE);
   L.savePast(db, { ...p, effort: 5, pain: 0 }); L.savePast(db, { ...p, date: '2026-12-14', effort: 9, pain: 6 });
-  assert.equal(db.suggestions.length, 4);
+  assert.equal(db.suggestions.length, 2);
 });
 
 // Week of Mon 28 Dec 2026 to Sun 3 Jan 2027
@@ -389,4 +390,52 @@ test('version 12 bands become wall bands once, keeping loads, history and her ow
   assert.equal(db.exercises.filter(e => e.id.startsWith('wall-')).length, 11);
   db.exercises = db.exercises.filter(e => e.id !== 'wall-row'); L.upgrade(db);
   assert.equal(L.exById(db, 'wall-row'), undefined);
+});
+
+const AT = '2026-12-29'; // a Tuesday
+const tryAt = (db, ...c) => L.tryChanges(db, c, AT);
+test('AI changes apply to a copy only, and read in plain words', () => {
+  const db = weekDb(), before = JSON.stringify(db);
+  const r = tryAt(db, { type: 'move', workout: 'B', from: '2027-01-01', to: '2026-12-30' }, { type: 'add', date: '2026-12-31', activity: 'Swim', minutes: 20 },
+    { type: 'swap', workout: 'A', from: 'chest-press', to: 'band-press' });
+  assert.deepEqual([r.lines, r.dropped, r.week], [['Move Workout B from Friday 01/01 to Wednesday 12/30', 'Add Swim, 20 min, on Thursday 12/31', 'Workout A: Wall band chest press instead of Chest press, from now on'], 0, '2026-12-31']);
+  assert.equal(JSON.stringify(db), before);
+  assert.deepEqual([st(r.next, '2026-12-30', AT), st(r.next, '2027-01-01', AT), st(r.next, '2027-01-08', AT)], [['B:planned'], [], ['B:planned']]);
+  const n = L.nextWorkout(r.next, L.parseYmd(AT)); assert.deepEqual([n.id, L.ymd(n.date)], ['B', '2026-12-30']);
+  assert.equal(r.next.templates.A.versions.length, db.templates.A.versions.length + 1);
+  const back = L.tryChanges(r.next, [{ type: 'move', workout: 'B', from: '2026-12-30', to: '2027-01-01' }], AT);
+  assert.deepEqual([back.next.moves, st(back.next, '2027-01-01', AT)], [[], ['B:planned']]);
+});
+test('AI changes that break a rule are left out', () => {
+  const db = weekDb(); db.profile.limits = ['Kneeling'];
+  const bad = [
+    { type: 'add', date: '2026-12-28', activity: 'Walk', minutes: 20 }, { type: 'add', date: '2027-02-31', activity: 'Walk', minutes: 20 }, { type: 'add', date: '2026-12-30', activity: 'Walk', minutes: 9999 },
+    { type: 'add', date: '2026-12-30', activity: ' ', minutes: 5 }, { type: 'add', date: '2026-12-30', activity: 'Workout A', minutes: 20 }, { type: 'move', workout: 'B', from: '2027-01-01', to: '2027-01-05' }, { type: 'move', workout: 'A', from: '2027-01-01', to: '2027-01-02' },
+    { type: 'skip', date: '2026-12-30', id: 'A' }, { type: 'swap', workout: 'A', from: 'dead-bug', to: 'windmill' }, { type: 'swap', workout: 'A', from: 'dead-bug', to: 'made-up' }, { type: 'swap', workout: '__proto__', from: 'dead-bug', to: 'pallof' },
+    { type: 'week', start: 'today', strength: [1, 1], activities: [] }, { type: 'week', start: 'today', strength: [1], activities: [{ day: 9, activity: 'Walk', minutes: 10 }] }, { type: 'constructor' }, null, 'x'];
+  const r = tryAt(db, ...bad);
+  assert.deepEqual([r.lines, r.dropped], [[], bad.length]);
+  assert.deepEqual(L.tryChanges(db, 'nope', AT).lines, []);
+});
+test('AI can replace the repeating week and skip a day', () => {
+  const db = weekDb();
+  const r = tryAt(db, { type: 'week', start: 'monday', strength: [2, 5], activities: [{ day: 3, activity: 'Walk', minutes: 30 }] }, { type: 'skip', date: '2027-01-01', id: 'B' });
+  assert.deepEqual([st(r.next, '2027-01-05', AT), st(r.next, '2027-01-06', AT), st(r.next, '2027-01-01', AT)], [['A:planned'], ['Walk:planned'], ['B:skipped']]);
+});
+test('the AI sees only what it needs: no notes unless allowed, only safe exercises', () => {
+  const db = weekDb(); db.notes['2026-12-28'] = 'private note'; db.profile.limits = ['Kneeling'];
+  const c = L.chatContext(db, {}, AT);
+  assert.ok(!JSON.stringify(c).includes('private note'));
+  assert.ok(JSON.stringify(L.chatContext(db, { notes: true }, AT)).includes('private note'));
+  assert.ok(!c.exercisesSheCanUse.some(e => e.id === 'windmill'));
+  assert.ok(JSON.stringify(c).length < 14000, String(JSON.stringify(c).length));
+});
+
+test('backup reminder: once there is something to lose, then every two weeks of use', () => {
+  const db = freshDb(), log = date => db.activities.push({ id: date, type: 'Walk', min: 20, date });
+  log('2027-01-04'); log('2027-01-05'); assert.equal(L.backupDue(db, '2027-01-05'), false);
+  log('2027-01-06'); assert.equal(L.backupDue(db, '2027-01-06'), true);
+  db.backupLater = '2027-01-09'; assert.deepEqual(['2027-01-08', '2027-01-09'].map(d => L.backupDue(db, d)), [false, true]);
+  db.backupLater = null; db.lastBackup = '2027-01-09'; assert.equal(L.backupDue(db, '2027-01-30'), false); // nothing new
+  log('2027-01-12'); assert.deepEqual(['2027-01-22', '2027-01-23'].map(d => L.backupDue(db, d)), [false, true]);
 });

@@ -53,6 +53,15 @@ export const FIGURES = {
   rdl: { cue: ['Stand tall, dumbbells in front of your thighs.', 'Push your hips back and slide the dumbbells down your legs, back flat.'], pose: [
     stand({ arms: [[58, 59, 1], [60, 59, 1]], db: [[60, 61, 'e']] }),
     { s: [68, 48], h: [38, 65], hd: [13, -5], legs: [[50, 108, -1], [55, 108, -1]], arms: [[64, 78, 1], [67, 78, 1]], db: [[65, 81, 'e']], arrow: [34, 48, 16, 56] }] },
+  'good-morning': { cue: ['Stand tall, hands on your hips, knees soft.', 'Push your hips straight back and lean forward, back flat. Stand up again.'], pose: [
+    stand({ arms: [[55, 60, 42, 48], [57, 60, 45, 48]] }),
+    { s: [68, 48], h: [38, 65], hd: [13, -5], legs: [[50, 108, -1], [55, 108, -1]], arms: [[44, 66, 56, 74], [46, 66, 58, 74]], arrow: [34, 48, 16, 56] }] },
+  'floor-deadlift': { cue: ['Dumbbells on the floor by your feet. Hips back, back flat, take hold.', 'Push the floor away and stand tall. Lower them the same way.'], pose: [
+    { s: [66, 63], h: [37, 79], hd: [13, -7], legs: [[50, 108, -1], [55, 108, -1]], arms: [[63, 94, 1], [66, 94, 1]], db: [[65, 98, 'e']] },
+    stand({ arms: [[58, 59, 1], [60, 59, 1]], db: [[60, 61, 'e']], arrow: [84, 92, 84, 66] })] },
+  'trap-deadlift': { cue: ['Stand inside the bar. Hips back, back flat, hold the handles at your sides.', 'Push the floor away and stand tall. Lower it slowly.'], pose: [
+    { s: [64, 62], h: [37, 80], hd: [12, -9], legs: [[52, 108, -1], [57, 108, -1]], arms: [[56, 92, 1], [59, 92, 1]], db: [[55, 96, 'h'], [60, 95, 'h']] },
+    stand({ arms: [[52, 60, 1], [55, 60, 1]], db: [[52, 63, 'h'], [57, 62, 'h']], arrow: [84, 92, 84, 66] })] },
   'single-leg-rdl': { cue: ['Stand on one leg with that knee soft, dumbbell in front.', 'Tip forward as your other leg goes back. Keep your hips level.'], pose: [
     stand({ legs: [[50, 108, -.3], [40, 100, -1]], toe: [0, 40], arms: [[58, 59, 1], [60, 59, 1]], db: [[60, 61, 'e']] }),
     { s: [78, 54], h: [46, 63], hd: [14, -2], legs: [[52, 108, -.6], [3, 58, -.1]], toe: [0, 100], arms: [[76, 84, 1], [79, 84, 1]], db: [[77, 87, 'e']], arrow: [98, 60, 98, 78] }] },
