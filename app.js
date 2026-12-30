@@ -62,7 +62,7 @@ function render(top = false) {
   $('#tabs').hidden = inSession;
   $('#tabs').innerHTML = TABS.map(([id, t]) => `<button data-act="go" data-to="${id}" ${tab === id ? 'aria-current="page"' : ''}>${t}</button>`).join('');
   if (top) scrollTo(0, 0);
-  else if (key) [...view.querySelectorAll('[data-act]')].find(b => Object.keys(key).every(k => b.dataset[k] === key[k]))?.focus({ preventScroll: true });
+  else if (key) [...view.querySelectorAll('[data-act]')].find(b => Object.keys(key).every(k => k === 'from' || b.dataset[k] === key[k]))?.focus({ preventScroll: true });
   tick();
 }
 
@@ -83,15 +83,31 @@ function suggestionsHtml() {
     <button class="link" data-act="dismiss" data-id="${esc(s.id)}">Not now</button></div>`).join('');
 }
 
+const todayMin = () => db.today?.date === L.ymd(new Date()) ? db.today.min : null;
+function timeHtml(plan, ver, min) {
+  const full = L.estimateMinutes(db, plan), est = L.estimateMinutes(db, ver), changes = [];
+  if (min) {
+    const fewer = ver.main.filter(i => i.sets < plan.main.find(p => p.exId === i.exId).sets).map(i => L.exById(db, i.exId).name);
+    const off = plan.main.filter(p => !ver.main.some(i => i.exId === p.exId)).map(p => L.exById(db, p.exId).name);
+    if (fewer.length) changes.push(`Fewer sets: ${fewer.join(', ')}`);
+    if (off.length) changes.push(`Left out: ${off.join(', ')}`);
+    if (ver.walkMin !== plan.walkMin) changes.push(`Walk: ${ver.walkMin} min instead of ${plan.walkMin}`);
+    if (est > min) changes.push(`This is as short as it gets, about ${est} min`);
+  }
+  return `<div class="card time"><h2 id="tm">How long do you have today?</h2><div class="chips" role="group" aria-labelledby="tm">${chip(`Full plan, ${full} min`, !min, 'time', 'data-min=""')}${[20, 30, 45, 60].map(m => chip(`${m} min`, min === m, 'time', `data-min="${m}"`)).join('')}</div>
+    ${stepper('Minutes', min ?? full, 'timeStep', `data-from="${min ?? full}"`)}
+    ${changes.length ? `<ul class="soft small">${changes.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}${min ? '<p class="soft small">Just for today. Your saved plan stays the same.</p>' : ''}</div>`;
+}
+
 const screens = {
   today() {
-    const n = L.nextWorkout(db), tpl = db.templates[n.id], ver = L.current(tpl), other = n.id === 'A' ? 'B' : 'A';
+    const n = L.nextWorkout(db), tpl = db.templates[n.id], plan = L.current(tpl), min = todayMin(), ver = L.fitToTime(db, plan, min), other = n.id === 'A' ? 'B' : 'A';
     const when = n.inDays === 0 ? 'Today' : n.inDays === 1 ? 'Tomorrow' : n.date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
     const bad = conflictCount(ver), a = db.active;
     return `<p class="soft">${when}</p><h1>${esc(tpl.name)}</h1><p class="soft">About ${L.estimateMinutes(db, ver)} min</p>
     ${a ? `<div class="note"><p>You have ${esc(db.templates[a.templateId].name)} in progress from ${niceDate(a.date)}.</p></div><button class="btn big" data-act="go" data-to="session">Resume</button>`
       : `${bad ? `<div class="note warn"><p>${bad} ${bad === 1 ? 'exercise conflicts' : 'exercises conflict'} with your limitation tags.</p><button class="link" data-act="go" data-to="edit/${n.id}">Choose swaps</button></div>` : ''}
-      <button class="btn big" data-act="start" data-id="${n.id}">Start</button>`}
+      ${timeHtml(plan, ver, min)}<button class="btn big" data-act="start" data-id="${n.id}">Start</button>`}
     ${suggestionsHtml()}
     <h2>What’s in it</h2>${planHtml(ver)}
     ${a ? '' : `<p style="margin-top:24px"><button class="btn quiet" data-act="start" data-id="${other}">Start ${esc(db.templates[other].name)} instead</button></p>`}`;
@@ -174,7 +190,7 @@ const screens = {
 
   log(id) {
     const s = db.sessions.find(x => x.id === id); if (!s) return screens.history();
-    return `<button class="link" data-act="go" data-to="history">Back</button><h1>${niceDate(s.date)}</h1><p class="soft">${esc(db.templates[s.templateId].name)}, version ${s.version}</p>
+    return `<button class="link" data-act="go" data-to="history">Back</button><h1>${niceDate(s.date)}</h1><p class="soft">${esc(db.templates[s.templateId].name)}, version ${s.version}${s.minutes ? `, fitted to ${s.minutes} min` : ''}</p>
     <ul class="list"><li><div><span>Pain</span><b>${s.pain} of 10</b></div></li><li><div><span>Effort</span><b>${s.effort} of 10</b></div></li><li><div><span>Walk</span><b>${s.walkMin} min</b></div></li></ul>
     ${L.BLOCKS.map(b => `<section class="block" style="--c:var(--${b})"><h3>${BLOCK[b]}</h3><ul>${s.steps.filter(x => x.block === b).map(x => `<li><span>${esc(x.name)}</span><span>${x.log.length ? x.log.map(l => `${l.side ? `${l.set} ${l.side.toLowerCase()}: ` : ''}${amount(l.reps, x.unit)}${x.loadType !== 'none' ? `, ${L.fmtLoad(x.loadType, l.load)}` : ''}`).join('<br>') : 'Skipped'}</span></li>`).join('')}</ul></section>`).join('')}
     <p style="margin-top:26px"><button class="btn danger" data-act="deleteLog" data-id="${esc(s.id)}">Delete this workout</button></p>`;
@@ -188,7 +204,7 @@ const screens = {
     <h2>Goals</h2><div class="chips">${GOALS.map(g => chip(g, p.goals.includes(g), 'goal', `data-t="${g}"`)).join('')}</div>
     <h2>Equipment</h2><div class="chips">${chip('Bands', p.equipment.includes('bands'), 'equip', 'data-t="bands"')}${chip('Dumbbells', p.equipment.includes('dumbbells'), 'equip', 'data-t="dumbbells"')}</div>
     <h2>Weekly schedule</h2><div class="card">${['A', 'B'].map(id => `<label class="field" style="margin-top:0"><span>${esc(db.templates[id].name)}</span><select data-change="day" data-id="${id}">${options(DAYS.map((d, i) => [i, d]), p.days[id])}</select></label>`).join('')}
-    ${stepper('Target length', `${p.targetMin} min`, 'target')}</div>
+    ${stepper('Usual length', `${p.targetMin} min`, 'target')}</div>
     <h2>Dumbbells</h2><p class="soft">Load changes move between these weights.</p><div class="chips">${p.weights.map(w => `<button class="chip" data-act="dropWeight" data-w="${esc(w)}" aria-label="Remove ${esc(w)} lb">${esc(w)} lb ×</button>`).join('')}<button class="chip" data-act="addWeight">Add a weight</button></div>
     <h2>Exercises</h2><button class="btn quiet" data-act="go" data-to="library">Open exercise library</button>
     <h2>Your data</h2><p class="soft">Everything stays on this phone. Export a backup now and then, because deleting the app deletes its data.</p>
@@ -261,7 +277,9 @@ const actions = {
   go: d => { if (d.to === 'session') wake(); go(d.to); },
   closeSheet,
   confirmYes() { closeSheet(); onConfirm(); save(); render(); },
-  start(d) { wake(); if (!db.active) db.active = L.startSession(db, d.id); go('session'); },
+  time(d) { db.today = { date: L.ymd(new Date()), min: +d.min || null }; },
+  timeStep(d) { const n = +d.from, up = +d.dir > 0; db.today = { date: L.ymd(new Date()), min: clamp((up ? Math.floor(n / 5) + 1 : Math.ceil(n / 5) - 1) * 5, 15, 90) }; },
+  start(d) { wake(); if (!db.active) db.active = L.startSession(db, d.id, new Date(), todayMin()); go('session'); },
 
   nowReps(d) { const s = db.active.steps[db.active.i]; s.now.reps = clamp(s.now.reps + d.dir * (s.unit === 'sec' ? 5 : 1), s.unit === 'sec' ? 5 : 0, 600); },
   nowLoad(d) { const s = db.active.steps[db.active.i]; s.now.load = L.stepLoad(s.loadType, s.now.load, +d.dir, db.profile.weights); },
@@ -287,10 +305,10 @@ const actions = {
   dropSession() { closeSheet(); db.active = null; lock?.release(); go('today'); },
   finish() {
     const a = db.active;
-    const s = { id: a.id, templateId: a.templateId, version: a.version, date: a.date, startedAt: a.startedAt, endedAt: new Date().toISOString(),
+    const s = { id: a.id, templateId: a.templateId, version: a.version, date: a.date, startedAt: a.startedAt, endedAt: new Date().toISOString(), minutes: a.minutes ?? null,
       steps: a.steps.map(({ now, ...rest }) => rest), walkMin: Math.round(walkMs(a) / 60000), effort: a.effort, pain: a.pain };
     db.sessions.push(s);
-    db.suggestions = [...db.suggestions.filter(x => x.templateId !== s.templateId), ...L.progressionFor(db, s)];
+    L.updateSuggestions(db, s);
     db.active = null; lock?.release(); toast('Workout saved'); go(db.suggestions.length ? 'today' : 'history');
   },
   accept(d) { const v = L.acceptSuggestion(db, d.id, d.kind); toast(v ? `${v.note}. Saved as version ${v.v}.` : 'That exercise is no longer in the workout.'); },
