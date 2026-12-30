@@ -122,3 +122,37 @@ dialog h2{margin-top:0;font-size:23px}
 .sketch{display:block;width:100%;background:var(--card);border:0;border-radius:18px;padding:6px 10px 4px;margin:14px 0 4px}.sketch .fig{height:112px}
 .cues{margin:14px 0 18px;padding-left:22px}.cues li+li{margin-top:8px}
 .thumb{flex:none;width:60px;height:60px;padding:3px;border:0;border-radius:14px;background:var(--sunk)}.block li .named{flex:1;color:inherit;text-align:left}.block .named+span{max-width:112px}
+/* AI chat */
+.chat{padding:8px 0 12px}
+.msg{margin-top:14px;scroll-margin-top:12px}.msg>p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.user>p{width:fit-content;max-width:85%;margin-left:auto;background:var(--btn);color:var(--btn-ink);border-radius:18px 18px 4px 18px;padding:11px 15px}
+.msg.assistant>p{max-width:92%;background:var(--card);border-radius:18px 18px 18px 4px;padding:11px 15px;width:fit-content}
+.offer{background:var(--card);border:2px solid var(--walk);border-radius:18px;padding:14px 16px;margin-top:10px}.offer.done{border-color:var(--line);color:var(--soft)}
+.offer ul{margin:8px 0 12px;padding-left:20px}.offer.done ul{margin-bottom:0}.offer p{margin:0 0 6px}
+.mini{list-style:none;margin:0 0 14px;padding:0}.mini li{display:flex;gap:10px;padding:6px 8px;border-radius:10px;font-size:15px}.mini li+li{margin-top:2px}.mini b{width:38px;flex:none}.mini span{flex:1}.mini em{font-style:normal;font-weight:700;font-size:14px}.mini .new{background:var(--sunk)}
+.composer{position:sticky;bottom:0;display:flex;gap:10px;align-items:flex-end;background:var(--bg);padding:10px 0 calc(10px + env(safe-area-inset-bottom))}
+.composer textarea{flex:1;min-width:0;padding:11px 14px;border:2px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);font:inherit;resize:none}.composer .btn{width:auto}
+/* Hiking plan */
+.phase{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:46px;margin:12px 0;padding:8px 16px;border:0;border-radius:14px;background:var(--sunk);text-align:left}.phase span{color:var(--soft);text-align:right}
+.goal{display:flex;align-items:center;gap:16px;margin:6px 0 16px}.goal>span{font-size:64px;line-height:1;font-weight:800;letter-spacing:-.03em;font-variant-numeric:tabular-nums}.goal h1{font-size:24px}.goal p{margin:0;color:var(--soft)}
+.phases{list-style:none;margin:0;padding:0}.phases li{display:grid;grid-template-columns:1fr auto;gap:0 12px;padding:10px 0 10px 24px;position:relative}
+.phases i{position:absolute;left:0;top:4px;bottom:4px;width:10px;border-radius:5px;background:linear-gradient(180deg,var(--walk) var(--p),var(--sunk) var(--p))}
+.phases span{color:var(--soft);font-size:15px}.phases span:last-child{grid-column:1/-1}.phases [aria-current] b{text-decoration:underline;text-decoration-color:var(--walk);text-decoration-thickness:3px;text-underline-offset:4px}
+p.big{font-size:30px;font-weight:800;margin:0 0 4px}.tips{margin:8px 0 12px;padding-left:20px}.tips li+li{margin-top:5px}
+.how{margin:0 0 12px}.how summary,.card>summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}.how summary{text-decoration:underline;text-underline-offset:3px}
+.pickday{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:58px;border-bottom:1px solid var(--line)}.pickday span{font-weight:600}.pickday small{display:block;font-weight:500;color:var(--soft);font-size:14px}
+.pickday select{min-height:46px;padding:6px 10px;border:2px solid var(--line);border-radius:12px;background:var(--card);width:142px}
+.three{align-items:flex-end}.three .field{margin:0}.three .field>span{font-size:14px}
+.checkin{margin:14px 0}.checkin h2{margin:0 0 12px}.checkin .note{margin-bottom:0}
+.check{display:flex;gap:12px;align-items:center;min-height:50px;padding:6px 0}.check input{width:24px;height:24px;flex:none;accent-color:var(--walk)}
+.weeks{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.weeks th{text-align:left;color:var(--soft);font-size:14px;font-weight:600}.weeks td,.weeks th{padding:7px 6px 7px 0;border-bottom:1px solid var(--line)}.weeks .is-now td{font-weight:800}
+.part>div:first-child{font-size:22px;font-weight:700}
+.chart{display:block;width:100%;height:auto;margin:8px 0;touch-action:manipulation}.chart text{fill:var(--soft);font-size:12px}.chart .g{stroke:var(--line);stroke-width:1}
+.chart .bar{fill:var(--walk)}.chart .track{fill:var(--sunk)}.chart .planline{fill:none;stroke:var(--ink);stroke-width:2}.chart .trend{fill:none;stroke:var(--main);stroke-width:2}
+.chart .dot{fill:var(--main);stroke:var(--card);stroke-width:2}.chart .hit{fill:transparent;cursor:pointer}.chart .selbar{fill:var(--ink);opacity:.09}
+.readout{min-height:48px;margin:0}.legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin:4px 0 0;font-size:15px;color:var(--soft)}.legend i{display:inline-block;width:14px;height:12px;border-radius:3px;margin-right:7px;vertical-align:-1px}
+.k-bar{background:var(--walk)}.k-track{background:var(--sunk);outline:1px solid var(--line)}.legend .k-line{height:2px;background:var(--ink);vertical-align:4px}
+.card>summary{justify-content:space-between}.card>summary::-webkit-details-marker{display:none}.card>summary::after{content:'Show';flex:none;font-weight:600;color:var(--soft);text-decoration:underline;text-underline-offset:3px}.card[open]>summary::after{content:'Hide'}
+.note .btn.quiet{background:var(--card)}
+.phase b{white-space:nowrap}
+.field small{display:block;margin:-4px 0 6px}

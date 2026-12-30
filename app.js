@@ -1,8 +1,12 @@
 import { freshDb, ACTIVITIES, AREAS, BANDS, CARDIO, WALL_BANDS } from './seed.js';
 import { FIGURES, figure, hasFigure } from './figures.js';
+import { CHAT_URL, ERRORS, chat, checkCode, saveChat, sendChat } from './chat.js';
 import * as L from './logic.js';
+import * as H from './hike.js';
+import * as R from './recovery.js';
+import { dur, hikeScreens } from './hikescreens.js';
 
-const VERSION = 13; // keep in step with CACHE in sw.js
+const VERSION = 14; // keep in step with CACHE in sw.js
 const KEY = 'workout-v1';
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -51,7 +55,7 @@ function ask(title, body, yes, fn, danger = true) {
 const route = () => (location.hash.slice(2) || 'today').split('/').map(decodeURIComponent);
 const go = path => { if (location.hash === '#/' + path) render(true); else location.hash = '#/' + path; };
 const TABS = [['today', 'Today'], ['week', 'Week'], ['workouts', 'Workouts'], ['history', 'Journal'], ['profile', 'Profile']];
-const TAB_OF = { prep: 'today', day: 'week', act: 'week', setup: 'week', going: 'today', edit: 'workouts', versions: 'workouts', log: 'history', add: 'history', library: 'profile', exercise: 'profile' };
+const TAB_OF = { prep: 'today', day: 'week', act: 'week', setup: 'week', chat: 'week', hike: 'week', hikeset: 'week', checkin: 'today', food: 'profile', about: 'profile', progress: 'history', going: 'today', edit: 'workouts', versions: 'workouts', log: 'history', add: 'history', library: 'profile', exercise: 'profile' };
 
 function render(top = false) {
   const [name, arg] = route();
@@ -62,7 +66,7 @@ function render(top = false) {
   view.innerHTML = (loadFailed ? `<div class="note warn"><p>Your saved data could not be read, so nothing new is being saved. The old data is untouched.</p><button class="link" data-act="rawExport">Download the unreadable data</button><br><button class="link" data-act="importPick">Import a backup</button></div>` : '')
     + (screens[name] || screens.today)(arg);
   const tab = TAB_OF[name] || (screens[name] ? name : 'today');
-  $('#tabs').hidden = inSession;
+  $('#tabs').hidden = inSession || name === 'chat';
   $('#tabs').innerHTML = TABS.map(([id, t]) => `<button data-act="go" data-to="${id}" ${tab === id ? 'aria-current="page"' : ''}>${t}</button>`).join('');
   if (top) scrollTo(0, 0);
   else if (key) [...view.querySelectorAll('[data-act]')].find(b => Object.keys(key).every(k => k === 'from' || b.dataset[k] === key[k]))?.focus({ preventScroll: true });
@@ -80,15 +84,16 @@ function planHtml(ver, today = false) {
     const e = L.exById(db, i.exId), bad = L.conflicts(e, db.profile);
     const pic = b === 'main' && hasFigure(i.exId);
     return `<li>${pic ? `<button class="thumb" data-act="how" data-id="${esc(i.exId)}" aria-label="How to do ${esc(e.name)}">${figure(i.exId, 1, true)}</button>` : ''}<span${pic ? ' class="named"' : ''}>${esc(e.name)}${bad.length ? `<br><span class="bad">Conflicts: ${esc(bad.join(', '))}</span>` : ''}${today && hurtLast(i.exId) ? '<br><span class="bad">Hurt last time</span>' : ''}</span><span>${dose(i, e)}${e.loadType !== 'none' ? `<br>${L.fmtLoad(e.loadType, i.load)}` : ''}</span></li>`;
-  }).join('')}</ul></section>`).join('') + `<section class="block" style="--c:var(--walk)"><h3>Walk</h3><ul><li><span>Timed walk</span><span>${ver.walkMin} min</span></li></ul></section>`;
+  }).join('')}</ul></section>`).join('') + (ver.walkMin ? `<section class="block" style="--c:var(--walk)"><h3>Walk</h3><ul><li><span>Timed walk</span><span>${ver.walkMin} min</span></li></ul></section>` : '');
 }
 const conflictCount = ver => L.BLOCKS.flatMap(b => ver[b]).filter(i => L.conflicts(L.exById(db, i.exId), db.profile).length).length;
 
+const backupHtml = () => !L.backupDue(db, now()) ? '' : `<div class="card"><p><b>Save a backup</b><br><span class="soft">${db.lastBackup ? `Your last one was ${longDate(db.lastBackup)}.` : 'Your journal is only on this phone.'} Keep a copy in Files or email it to yourself, so you don’t lose it.</span></p><div class="row"><button class="btn" data-act="exportJson">Save backup</button><button class="btn quiet" data-act="backupLater">Later</button></div></div>`;
 function suggestionsHtml() {
-  if (!db.suggestions.length) return '';
-  return `<h2>Ready for a little more?</h2>` + db.suggestions.map(s => `<div class="card"><p><b>${esc(s.name)}</b><br><span class="soft">${esc(db.templates[s.templateId].name)}. You finished every set comfortably at ${amount(s.fromReps, s.unit)}${s.loadType !== 'none' ? `, ${L.fmtLoad(s.loadType, s.fromLoad)}` : ''}.</span></p>
-    <div class="row"><button class="btn quiet" data-act="accept" data-id="${esc(s.id)}" data-kind="reps">${amount(s.toReps, s.unit)}</button>
-    ${s.toLoad != null ? `<button class="btn quiet" data-act="accept" data-id="${esc(s.id)}" data-kind="load">${L.fmtLoad(s.loadType, s.toLoad)}</button>` : ''}</div>
+  if (!db.suggestions.length || R.noProgress(db, now())) return '';
+  return `<h2>Ready for a little more?</h2><p class="soft">${db.suggestions.length > 1 ? 'Pick one. ' : ''}One change a week is enough.</p>` + db.suggestions.map(s => `<div class="card"><p><b>${esc(s.name)}</b><br><span class="soft">${esc(db.templates[s.templateId].name)}. You finished every set comfortably at ${amount(s.fromReps, s.unit)}${s.loadType !== 'none' ? `, ${L.fmtLoad(s.loadType, s.fromLoad)}` : ''}.</span></p>
+    <div class="row">${s.toReps != null ? `<button class="btn quiet" data-act="accept" data-id="${esc(s.id)}" data-kind="reps">${amount(s.toReps, s.unit)}</button>` : ''}
+    ${s.toLoad != null ? `<button class="btn quiet" data-act="accept" data-id="${esc(s.id)}" data-kind="load">${L.fmtLoad(s.loadType, s.toLoad)}${s.lowReps ? `, back to ${s.lowReps} reps` : ''}</button>` : ''}</div>
     <button class="link" data-act="dismiss" data-id="${esc(s.id)}">Not now</button></div>`).join('');
 }
 
@@ -100,6 +105,7 @@ function paceHtml() {
     : `${Math.abs(off) < 5 ? 'Your main exercises take about as long as the app first guessed.' : `Your main exercises take about ${Math.abs(off)}% ${off > 0 ? 'longer' : 'less time'} than the app first guessed.`} Based on your last ${n} timed workouts.`;
   return `<h2>Your pace</h2><p class="soft">${text}</p><p class="soft small">For the best estimate, tap Done as you finish each set.</p>`;
 }
+const niceTime = t => { const [h, m] = t.split(':').map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
 const todayMin = () => db.today?.date === L.ymd(new Date()) ? db.today.min : null;
 function timeHtml(plan, ver, min) {
   const full = L.estimateMinutes(db, plan), est = L.estimateMinutes(db, ver), changes = [];
@@ -137,33 +143,33 @@ function pastItem(s, i) {
 
 // The time picker and Start button for one strength workout
 function prepHtml(id) {
-  const plan = L.current(db.templates[id]), min = todayMin(), ver = L.planFor(db, id, min), bad = conflictCount(ver), other = id === 'A' ? 'B' : 'A';
-  return `<p class="soft">About ${L.estimateMinutes(db, ver)} min${plusWalk(ver)}</p>
+  const plan = L.planFor(db, id, null), min = todayMin(), light = R.lightOn(db, now()), ver = L.planFor(db, id, min), bad = conflictCount(ver), other = id === 'A' ? 'B' : 'A';
+  return `<p class="soft">About ${L.estimateMinutes(db, ver)} min${plusWalk(ver)}${db.about.time ? `. Your best time: ${niceTime(db.about.time)}` : ''}</p>
     ${bad ? `<div class="note warn"><p>${bad} ${bad === 1 ? 'exercise conflicts' : 'exercises conflict'} with your limitation tags.</p><button class="link" data-act="go" data-to="edit/${id}">Choose swaps</button></div>` : ''}
-    ${timeHtml(plan, ver, min)}<button class="btn big" data-act="start" data-id="${id}">Start</button><button class="link" data-act="go" data-to="prep/${other}">Do ${esc(db.templates[other].name)} instead</button>`;
+    ${light ? '<p class="note">Lighter week: 1 set of each exercise, with less weight.</p>' : H.easyStrength(db, now()) ? '<p class="note">Easier week: 2 sets of each exercise.</p>' : '<p class="soft small">Finish most sets feeling you could do 2 or 3 more.</p>'}${timeHtml(plan, ver, min)}<button class="btn big" data-act="start" data-id="${id}">Start</button><button class="link" data-act="go" data-to="prep/${other}">Do ${esc(db.templates[other].name)} instead</button>`;
 }
 const itemName = i => i.kind === 'strength' ? db.templates[i.id].name : (i.log || i.plan).type;
 const itemMin = i => i.session ? L.sessionMinutes(i.session) : i.log ? i.log.min : i.plan ? i.plan.min : null;
 function statusText(i) {
-  if (i.status === 'moved') return `Done ${parseDay(i.session.date).toLocaleDateString(undefined, { weekday: 'short' })}`;
+  if (i.status === 'moved') return `Done ${parseDay((i.session || i.log).date).toLocaleDateString(undefined, { weekday: 'short' })}`;
   if (i.status === 'skipped') return 'Skipped';
   if (i.status === 'missed') return 'Not done';
-  if (i.status === 'planned') return i.kind === 'strength' ? 'Planned' : `${i.plan.min} min`;
+  if (i.status === 'planned') return i.kind === 'strength' ? 'Planned' : i.plan.goal ? 'Hike day' : `${dur(i.plan.min)}${i.plan.optional ? ', optional' : ''}`;
   return `Done, ${itemMin(i)} min`;
 }
 const scores = x => [x.effort != null ? `effort ${x.effort}` : '', x.pain != null ? `pain ${x.pain}` : ''].filter(Boolean).join(', ');
 function itemCard(i, date) {
-  const x = i.session || i.log, done = !!x, id = i.plan?.id || i.id, open = ['planned', 'missed'].includes(i.status), at = `data-id="${esc(id)}" data-date="${date}"`;
-  const often = i.plan && !done ? (i.plan.date ? 'just this day' : `every ${DAYS[i.plan.day]}`) : '';
+  const x = i.session || i.log, done = !!x, id = i.plan?.id || i.id, open = ['planned', 'missed'].includes(i.status), at = `data-id="${esc(id)}" data-date="${date}"`, change = i.plan?.hike ? 'hikeMove' : 'planEdit', fixed = !!i.plan?.goal;
+  const often = i.plan && !done && !i.plan.hike ? (i.plan.date ? 'just this day' : `every ${DAYS[i.plan.day]}`) : '';
   const info = [statusText(i), often, i.log?.distance ? `${i.log.distance} mi` : '', x && i.status !== 'moved' ? scores(x) : ''].filter(Boolean).join(', ');
   let act = '';
   if (i.session) act = `<button class="btn quiet" data-act="go" data-to="log/${esc(i.session.id)}">See details</button>`;
   else if (i.log) act = `<button class="btn quiet" data-act="actEdit" data-id="${esc(i.log.id)}">Edit</button>`;
   else if (i.status === 'skipped') act = `<button class="btn quiet" data-act="skip" ${at}>Put it back</button>`;
   else if (i.kind === 'strength') act = `${date === now() ? `<button class="btn" data-act="go" data-to="prep/${id}">Start</button>` : date < now() ? `<button class="btn" data-act="pastStart" ${at}>I did it</button>` : ''}<button class="btn quiet" data-act="skip" ${at}>Skip this one</button>`;
-  else act = `${date === now() && !db.going ? `<button class="btn" data-act="goingStart" ${at}>Start</button>` : ''}${date <= now() ? `<button class="btn ${date === now() && !db.going ? 'quiet' : ''}" data-act="actLog" ${at}>I did it</button>` : `<button class="btn quiet" data-act="planEdit" ${at}>Change</button>`}${date === now() ? '' : `<button class="btn quiet" data-act="skip" ${at}>Skip this one</button>`}`;
-  return `<div class="card item-card" style="--c:var(--${i.kind === 'strength' ? 'main' : 'walk'})"><p><b>${esc(itemName(i))}</b><br><span class="soft">${esc(info)}</span></p><div class="row">${act}</div>
-    ${open && i.kind === 'activity' && date === now() ? `<button class="link" data-act="skip" ${at}>Skip this one</button> &nbsp; <button class="link" data-act="planEdit" ${at}>Change plan</button>` : ''}</div>`;
+  else act = `${date === now() && !db.going ? `<button class="btn" data-act="goingStart" ${at}>Start</button>` : ''}${date <= now() ? `<button class="btn ${date === now() && !db.going ? 'quiet' : ''}" data-act="actLog" ${at}>I did it</button>` : fixed ? '' : `<button class="btn quiet" data-act="${change}" ${at}>${i.plan.hike ? 'Move' : 'Change'}</button>`}${date === now() || fixed ? '' : `<button class="btn quiet" data-act="skip" ${at}>Skip this one</button>`}`;
+  return `<div class="card item-card" style="--c:var(--${i.kind === 'strength' ? 'main' : 'walk'})"><p><b>${esc(itemName(i))}</b><br><span class="soft">${esc(info)}</span></p>${open && i.plan?.why ? `<p class="soft small">${esc(i.plan.why)}</p>` : ''}${open ? hikeUi.tips(i.plan) : ''}<div class="row">${act}</div>
+    ${open && !fixed && i.kind === 'activity' && date === now() ? `<button class="link" data-act="skip" ${at}>Skip this one</button> &nbsp; <button class="link" data-act="${change}" ${at}>${i.plan.hike ? 'Move to another day' : 'Change plan'}</button>` : ''}</div>`;
 }
 
 /* ---------- Plan my week ---------- */
@@ -206,7 +212,73 @@ const wizScreens = {
     <p class="soft small" style="margin-top:14px">${z.start === 'today' ? 'Starts today' : `Starts ${longDate(nextMonday())}`} and repeats every week. It replaces your current repeating week. One-time plans and everything you’ve logged stay.</p>`; },
 };
 
+/* ---------- AI chat ---------- */
+let chatRun = 0, chatBusy = false, chatError = '', chatUndo = null;
+const PLAN_KEYS = ['hike', 'plan', 'schedule', 'skips', 'moves', 'templates', 'planned'];
+const planOf = d => JSON.stringify(PLAN_KEYS.map(k => d[k]));
+const dayText = (d, date) => { const { planned, extra } = L.dayItems(d, date); return [...planned, ...extra].map(i => `${esc(itemName(i))}${i.status === 'skipped' ? ' (skipped)' : i.kind === 'activity' && i.status === 'planned' ? `, ${dur(i.plan.min)}` : ''}`).join('<br>'); };
+function changesHtml(m, i) {
+  if (!m.changes.length) return '';
+  if (m.status !== 'open') return `<div class="offer done"><b>${m.status === 'applied' ? 'Applied' : 'Not applied'}</b><ul>${(m.lines || []).map(l => `<li>${esc(l)}</li>`).join('')}</ul>${chatUndo?.i === i ? '<button class="link" data-act="chatUndo">Undo</button>' : ''}</div>`;
+  const t = L.tryChanges(db, m.changes);
+  if (!t.lines.length) return '<div class="offer done">These changes don’t fit your plan any more. Ask again for new ones.</div>';
+  const week = t.week && L.weekOf(t.week).map(d => { const was = dayText(db, d), is = dayText(t.next, d); return `<li class="${was !== is ? 'new' : ''}"><b>${parseDay(d).toLocaleDateString(undefined, { weekday: 'short' })}</b><span>${is || '<span class="soft">Rest</span>'}</span>${was !== is ? '<em>Changed</em>' : ''}</li>`; }).join('');
+  return `<div class="offer"><b>Suggested changes</b><ul>${t.lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>${week ? `<p class="soft small">Week of ${niceDate(L.weekOf(t.week)[0])}</p><ol class="mini">${week}</ol>` : ''}
+    ${t.dropped ? `<p class="soft small">${t.dropped === 1 ? 'One suggestion was' : `${t.dropped} suggestions were`} left out because the app can’t do ${t.dropped === 1 ? 'it' : 'them'}.</p>` : ''}
+    <div class="row"><button class="btn" data-act="chatApply" data-i="${i}">Apply</button><button class="btn quiet" data-act="chatNo" data-i="${i}">No thanks</button></div></div>`;
+}
+const chatIntro = () => `<button class="link" data-act="go" data-to="week">Back to week</button><h1>Plan with AI</h1>
+  <p class="soft">Chat about your week and get changes you can apply with one tap.</p>
+  <div class="card"><p><b>What gets shared</b></p><p>Your plan, workouts, activities, check-ins, pain scores and limitations from the last four weeks go to Anthropic, the company that makes the AI, Claude. It usually keeps messages for up to 30 days.</p><p>Your name isn’t shared. Your daily notes and About me aren’t either, unless you turn that on.</p><p style="margin:0">The AI can make mistakes. Nothing changes until you tap Apply.</p></div>
+  <form id="codeForm"><label class="field"><span>Passcode</span><input name="code" type="password" required autocomplete="current-password" autocapitalize="off"></label><button class="btn big" style="margin-top:14px">${chatBusy ? 'Checking' : 'Agree and start'}</button></form>`;
+async function startChat(code) {
+  if (chatBusy || !code) return;
+  chatBusy = true; chatError = ''; showChat();
+  try { await checkCode(code); chat.code = code; } catch (e) { chatError = ERRORS[e] || ERRORS.other; }
+  chatBusy = false; saveChat(); showChat();
+}
+async function sendMessage(text) {
+  if (chatBusy || !text.trim()) return;
+  const run = ++chatRun;
+  chat.messages.forEach(m => { if (m.status === 'open') { m.lines = L.tryChanges(db, m.changes).lines; m.status = 'passed'; } });
+  chat.messages.push({ role: 'user', text: text.trim() }); chat.draft = ''; chatBusy = true; chatError = ''; saveChat(); showChat();
+  try {
+    const a = await sendChat(db);
+    if (run !== chatRun) return; // she started over while waiting
+    chat.messages.push({ role: 'assistant', text: a.reply, changes: a.changes, status: 'open' });
+  } catch (e) {
+    if (run !== chatRun) return;
+    if (typeof e !== 'string') console.error(e);
+    chat.messages.pop(); chat.draft ||= text; chatError = ERRORS[e] || ERRORS.other;
+    if (e === 'passcode') chat.code = '';
+  }
+  chatBusy = false; chatUndo = null; saveChat(); showChat();
+}
+function showChat() {
+  if (route()[0] !== 'chat') return;
+  render(); const all = document.querySelectorAll('.msg'), el = chatBusy || chatError ? $('.composer') : all[all.length - 1];
+  el?.scrollIntoView({ block: chatBusy || chatError ? 'end' : 'start' });
+}
+
+const hikeUi = hikeScreens({ esc, chip, stepper, options, longDate, niceDate, scaleHtml, now, DAYS }, () => db);
 const screens = {
+  hike: () => hikeUi.hike() ?? screens.week(),
+  hikeset: () => hikeUi.setup() ?? screens.week(),
+  checkin: arg => hikeUi.checkin(arg),
+  progress: () => hikeUi.progress(),
+  food: () => hikeUi.food(),
+  about: () => hikeUi.about(),
+
+  chat() {
+    if (!CHAT_URL) return screens.week();
+    if (!chat.code) return `${chatIntro()}${chatError ? `<p class="note warn" role="alert">${chatError}</p>` : ''}`;
+    return `<div class="top"><button class="link" data-act="go" data-to="week">Back to week</button><button class="link" data-act="chatOptions">Options</button></div><h1>Plan with AI</h1>
+    <div class="chat" role="log" aria-live="polite">${chat.messages.length ? chat.messages.map((m, i) => `<div class="msg ${m.role}"><p>${esc(m.text)}</p>${m.role === 'assistant' ? changesHtml(m, i) : ''}</div>`).join('')
+      : `<p class="soft">Tell me about your week, or start with one of these.</p><div class="stack">${['Help me plan this week', 'I have less time this week', 'I’m sore and need an easier week'].map(t => `<button class="btn quiet" data-act="chatAsk" data-t="${t}">${t}</button>`).join('')}</div>`}
+    ${chatBusy ? '<p class="soft typing">Thinking about your week</p>' : ''}</div>${chatError ? `<p class="note warn" role="alert">${chatError}</p>` : ''}
+    <form id="chatForm" class="composer"><textarea data-input="chat" rows="2" maxlength="1500" aria-label="Your message" placeholder="Write a message">${esc(chat.draft)}</textarea><button class="btn" ${chatBusy ? 'disabled' : ''}>Send</button></form>`;
+  },
+
   setup() {
     const z = db.wiz; if (!z) return screens.week();
     const steps = wizSteps(z), n = Math.min(z.step, steps.length - 1), last = n === steps.length - 1;
@@ -239,18 +311,18 @@ const screens = {
     const date = now(), { planned, extra } = L.dayItems(db, date), a = db.active, n = L.nextWorkout(db);
     const lift = planned.find(i => i.kind === 'strength' && i.status === 'planned'), rest = planned.filter(i => i !== lift);
     const cards = [...rest, ...extra].map(i => itemCard(i, date)).join('');
-    return `<p class="soft">${longDate(date)}</p><h1>Today</h1>
+    return `<p class="soft">${longDate(date)}</p><h1>Today</h1>${hikeUi.weekLine(date)}
     ${a ? `<div class="note"><p>You have ${esc(db.templates[a.templateId].name)} in progress from ${niceDate(a.date)}.</p></div><button class="btn big" data-act="go" data-to="session">Resume</button>` : ''}
     ${db.going ? `<div class="card item-card" style="--c:var(--walk);margin-top:14px"><p><b>${esc(db.going.type)}</b>${db.going.since ? '' : ' <span class="soft">(paused)</span>'}<br><span class="soft" data-clock="going"></span></p><button class="btn" data-act="go" data-to="going">Open timer</button></div>` : ''}
-    ${lift && !a ? `<h2>${esc(db.templates[lift.id].name)}</h2>${prepHtml(lift.id)}` : ''}
+    ${hikeUi.today()}
+    ${lift && !a ? `<h2>${esc(db.templates[lift.id].name)}</h2>${prepHtml(lift.id)}<details class="how"><summary>See the exercises</summary>${planHtml(L.planFor(db, lift.id, todayMin()), true)}</details>` : ''}
     ${cards ? `${lift && !a ? '<h2>Also today</h2>' : '<div style="height:14px"></div>'}${cards}` : ''}
     ${!lift && !cards && !a && !db.going ? '<p class="note">Nothing planned today. Rest days count too.</p>' : ''}
     <div class="row" style="margin-top:14px"><button class="btn quiet" data-act="actNew" data-mode="log" data-date="${date}">Log an activity</button><button class="btn quiet" data-act="go" data-to="day/${date}">${db.notes[date] ? 'Today’s note' : 'Add a note'}</button></div>
-    ${db.plan.length || db.planned ? '' : '<div class="note"><p><b>Plan your whole week.</b> Answer a few questions and it’s set up for you.</p><button class="btn" data-act="wizStart">Plan my week</button></div>'}
-    ${suggestionsHtml()}
-    ${lift && !a ? `<h2>What’s in it</h2>${planHtml(L.planFor(db, lift.id, todayMin()), true)}` : ''}
-    ${!lift && !a && !n ? '<h2>Strength</h2><div class="card"><p class="soft">No strength workouts coming up.</p><button class="btn quiet" data-act="go" data-to="prep/A">Do one anyway</button></div>' : ''}
-    ${!lift && !a && n ? `<h2>Next strength workout</h2><div class="card"><p><b>${esc(db.templates[n.id].name)}</b><br><span class="soft">${n.inDays === 1 ? 'Tomorrow' : longDate(L.ymd(n.date))}</span></p><button class="btn quiet" data-act="go" data-to="prep/${n.id}">See it or start early</button></div>` : ''}`;
+    ${hikeUi.habits()}${backupHtml()}${db.plan.length || db.planned || hikeUi.on() ? '' : '<div class="note"><p><b>Plan your whole week.</b> Answer a few questions and it’s set up for you.</p><button class="btn" data-act="wizStart">Plan my week</button></div>'}
+    ${hikeUi.hinge() || suggestionsHtml()}
+    ${!lift && !cards && !a && !n ? '<h2>Strength</h2><div class="card"><p class="soft">No strength workouts coming up.</p><button class="btn quiet" data-act="go" data-to="prep/A">Do one anyway</button></div>' : ''}
+    ${!lift && !cards && !a && n ? `<h2>Next strength workout</h2><div class="card"><p><b>${esc(db.templates[n.id].name)}</b><br><span class="soft">${n.inDays === 1 ? 'Tomorrow' : longDate(L.ymd(n.date))}</span></p><button class="btn quiet" data-act="go" data-to="prep/${n.id}">See it or start early</button></div>` : ''}`;
   },
 
   prep(id) {
@@ -261,10 +333,10 @@ const screens = {
   week(arg) {
     const date = /^\d{4}-\d\d-\d\d$/.test(arg || '') ? arg : now(), days = L.weekOf(date), sum = L.weekSummary(db, date), thisWeek = days.includes(now());
     const short = d => parseDay(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    return `<h1>${thisWeek ? 'This week' : 'Week'}</h1><p class="soft">${short(days[0])} to ${short(days[6])}</p>
+    return `<h1>${thisWeek ? 'This week' : 'Week'}</h1><p class="soft">${short(days[0])} to ${short(days[6])}</p>${hikeUi.weekLine(date)}
     <div class="row"><button class="btn quiet" data-act="go" data-to="week/${L.addDays(days[0], -7)}">Earlier</button>${thisWeek ? '' : '<button class="btn quiet" data-act="go" data-to="week">This week</button>'}<button class="btn quiet" data-act="go" data-to="week/${L.addDays(days[0], 7)}">Later</button></div>
     <div class="card" style="margin-top:14px"><p style="margin:0"><b>${sum.done} of ${sum.planned} done</b>${sum.minutes ? `, ${sum.minutes} active minutes` : ''}</p>${sum.by.length ? `<p class="soft small" style="margin:4px 0 0">${sum.by.map(([k, n]) => `${esc(k)} ${n} min`).join(', ')}</p>` : ''}</div>
-    <button class="btn ${db.plan.length || db.planned ? 'quiet' : ''}" style="margin-top:12px" data-act="wizStart">${db.plan.length || db.planned ? 'Change my week' : 'Plan my week'}</button>
+    ${hikeUi.on() && !hikeUi.over() ? `<div class="row" style="margin-top:12px"><button class="btn quiet" data-act="go" data-to="hike">Hiking plan</button><button class="btn quiet" data-act="hikeEdit">Change my week</button></div>` : `<button class="btn ${db.plan.length || db.planned ? 'quiet' : ''}" style="margin-top:12px" data-act="wizStart">${db.plan.length || db.planned ? 'Change my week' : 'Plan my week'}</button><button class="btn quiet" style="margin-top:10px" data-act="hikeNew">Train for a hike</button>`}${CHAT_URL ? '<button class="btn quiet" style="margin-top:10px" data-act="go" data-to="chat">Plan with AI</button>' : ''}
     <div class="days">${days.map(d => {
       const { planned, extra } = L.dayItems(db, d), all = [...planned, ...extra], dt = parseDay(d);
       return `<button class="dayrow ${d === now() ? 'is-today' : ''}" data-act="go" data-to="day/${d}"><span class="dow"><b>${dt.toLocaleDateString(undefined, { weekday: 'short' })}</b>${dt.getDate()}</span>
@@ -286,16 +358,16 @@ const screens = {
     const g = db.going; if (!g) return screens.today();
     const ms = L.elapsed(g);
     return `<button class="link" data-act="go" data-to="today">Close</button><h1>${esc(g.type)}</h1><p class="soft">${g.goal ? `Goal: ${g.goal} min` : 'No set length'}</p>
-    <div class="clock huge" data-clock="going"></div>
+    ${g.parts ? `<div class="timer part"><div data-part="name"></div><div class="clock" data-part="left"></div><div class="soft" data-part="next"></div></div><p class="soft" style="text-align:center">Total <span data-clock="going"></span></p>` : '<div class="clock huge" data-clock="going"></div>'}
     ${g.goal ? `<div class="band" aria-hidden="true"><i style="--n:1;--c:var(--walk);--p:0%" data-bar></i></div>` : ''}
     <div class="stack"><button class="btn big ${g.since ? 'quiet' : ''}" data-act="goingToggle">${g.since ? 'Pause' : 'Continue'}</button><button class="btn big ${g.since ? '' : 'quiet'}" data-act="goingFinish">Finish</button></div>
-    ${ms > 3 * 36e5 ? '<p class="note">Forgot to stop it? You can correct the minutes after you tap Finish.</p>' : '<p class="soft small" style="margin-top:16px">It keeps counting if you lock your phone or leave the app.</p>'}
+    ${ms > 3 * 36e5 ? '<p class="note">Forgot to stop it? You can correct the minutes after you tap Finish.</p>' : `<p class="soft small" style="margin-top:16px">It keeps counting if you lock your phone or leave the app.${g.parts || g.breaks?.length ? ' Keep this screen open to hear the sounds.' : ''}</p>`}${hikeUi.tips(g)}
     <button class="link" data-act="goingDrop">Throw this away</button>`;
   },
 
   act() {
     const a = db.act; if (!a) return screens.week();
-    const plan = a.mode === 'plan', dow = DAYS[L.dayOf(a.date)], far = ['Walk', 'Jog', 'Run', 'Bike', 'Swim'].includes(a.type);
+    const plan = a.mode === 'plan', dow = DAYS[L.dayOf(a.date)], far = !['Elliptical', 'Yoga', 'Stretching', 'Pilates'].includes(a.type);
     return `<button class="link" data-act="actCancel">Cancel</button><h1>${plan ? (a.id ? 'Change plan' : 'Plan an activity') : (a.id ? 'Edit activity' : 'Log an activity')}</h1>${plan ? `<p class="soft">${longDate(a.date)}</p>` : ''}
     <h2 id="ty">Activity</h2><div class="chips" role="group" aria-labelledby="ty">${ACTIVITIES.map(t => chip(t, !a.isOther && a.type === t, 'actType', `data-t="${t}"`)).join('')}${chip('Something else', a.isOther, 'actType', 'data-t=""')}</div>
     ${a.isOther ? `<label class="field"><span>What is it?</span><input data-input="other" value="${esc(a.other)}" maxlength="40" autocomplete="off"></label>` : ''}
@@ -314,14 +386,14 @@ const screens = {
     if (!a) return screens.today();
     const groups = [...L.BLOCKS.map(b => a.steps.filter(s => s.block === b)).map((ss, i) => ({
       c: L.BLOCKS[i], n: ss.length, p: ss.length ? ss.reduce((t, s) => t + Math.min(1, s.log.length / L.slots(s)), 0) / ss.length : 0 })),
-      { c: 'walk', n: 2, p: Math.min(1, walkMs(a) / (Math.max(1, a.walkTarget) * 60000)) }];
+      { c: 'walk', n: a.walkTarget ? 2 : 0, p: Math.min(1, walkMs(a) / (Math.max(1, a.walkTarget) * 60000)) }];
     const band = `<div class="band" aria-hidden="true">${groups.filter(g => g.n).map(g => `<i style="--n:${g.n};--c:var(--${g.c});--p:${g.p * 100}%"></i>`).join('')}</div>`;
     const top = label => `<div class="top"><button class="link" data-act="go" data-to="today">Close</button><span class="where">${label}</span><button class="link" data-act="endEarly">End</button></div>${band}`;
     const back = `<button class="btn quiet" data-act="stepBy" data-dir="-1" ${a.i === 0 ? 'disabled' : ''}>Back</button>`;
 
     if (a.i < a.steps.length) {
       const s = a.steps[a.i], done = L.isDone(s), slot = L.nextSlot(s), c = `--c:var(--${s.block})`;
-      const next = a.steps[a.i + 1]?.name ?? 'Walk';
+      const next = a.steps[a.i + 1]?.name ?? (a.walkTarget ? 'Walk' : 'Finish');
       return `${top(`${BLOCK[s.block]}, ${a.i + 1} of ${a.steps.length}`)}
       <h1>${esc(s.name)}</h1><p class="soft">Goal: ${dose(s, s)}${s.loadType !== 'none' ? `, ${L.fmtLoad(s.loadType, s.load)}` : ''}</p>
       <p class="count">${done ? 'All sets done' : `Set ${slot.set} of ${s.sets}${slot.side ? `, ${slot.side.toLowerCase()} side` : ''}`}</p>
@@ -389,7 +461,7 @@ const screens = {
     const dates = [...new Set(rows.map(r => r[0]))], shown = dates.slice(0, journalDays);
     const add = `<div class="row" style="margin-top:14px"><button class="btn quiet" data-act="actNew" data-mode="log" data-date="${now()}">Log an activity</button><button class="btn quiet" data-act="pastStart">Add a past workout</button></div>`;
     if (!rows.length) return `<h1>Journal</h1><p class="soft">Everything you do shows up here, with your notes, pain scores and progress.</p>${add}`;
-    return `<h1>Journal</h1>${add}
+    return `<h1>Journal</h1>${add}<p style="margin:10px 0 0"><button class="btn quiet" data-act="go" data-to="progress">Progress charts</button></p>
     ${shown.map(d => `<h2>${niceDate(d)}</h2><ul class="list">${rows.filter(r => r[0] === d).map(r => `<li>${r[2]}</li>`).join('')}</ul>`).join('')}
     ${dates.length > shown.length ? '<p style="margin-top:14px"><button class="btn quiet" data-act="older">Show older</button></p>' : ''}
     ${pains.length ? `<h2>What has hurt</h2><ul class="list">${pains.map(r => `<li><div><span><b>${esc(r.name)}</b><small>Last hurt ${niceDate(r.last)}</small></span><span class="end">Hurt ${r.hurt} of ${r.done} ${r.done === 1 ? 'time' : 'times'}${r.latest ? '' : '<br>Fine last time'}</span></div></li>`).join('')}</ul>` : ''}
@@ -399,7 +471,7 @@ const screens = {
   log(id) {
     const s = db.sessions.find(x => x.id === id); if (!s) return screens.history();
     const t = L.timing(s), took = t && Math.round((t.main.real + t.fixed.real) / 60);
-    return `<button class="link" data-act="go" data-to="history">Back</button><h1>${niceDate(s.date)}</h1><p class="soft">${esc(db.templates[s.templateId].name)}, version ${s.version}${s.minutes ? `, fitted to ${s.minutes} min` : ''}${s.byHand ? ', added by hand' : ''}</p>
+    return `<button class="link" data-act="go" data-to="history">Back</button><h1>${niceDate(s.date)}</h1><p class="soft">${esc(db.templates[s.templateId].name)}, version ${s.version}${s.minutes ? `, fitted to ${s.minutes} min` : ''}${s.byHand ? ', added by hand' : ''}${s.mini ? ', mini workout' : ''}</p>
     <ul class="list"><li><div><span>Pain</span><b>${s.pain} of 10</b></div></li><li><div><span>Effort</span><b>${s.effort} of 10</b></div></li>${took ? `<li><div><span>Workout time</span><b>${took} min</b></div></li>` : ''}<li><div><span>Walk</span><b>${s.walkMin} min</b></div></li></ul>
     ${L.BLOCKS.map(b => `<section class="block" style="--c:var(--${b})"><h3>${BLOCK[b]}</h3><ul>${s.steps.filter(x => x.block === b).map(x => `<li><span>${esc(x.name)}${x.hurt ? '<br><span class="bad">Hurt</span>' : ''}</span><span>${x.log.length ? x.log.map(l => `${l.side ? `${l.set} ${l.side.toLowerCase()}: ` : ''}${amount(l.reps, x.unit)}${x.loadType !== 'none' ? `, ${L.fmtLoad(x.loadType, l.load)}` : ''}`).join('<br>') : 'Skipped'}</span></li>`).join('')}</ul></section>`).join('')}
     <p style="margin-top:26px"><button class="btn danger" data-act="deleteLog" data-id="${esc(s.id)}">Delete this workout</button></p>`;
@@ -408,17 +480,18 @@ const screens = {
   profile() {
     const p = db.profile;
     return `<h1>Profile</h1>
+    <button class="btn quiet" style="margin-top:14px" data-act="go" data-to="about">About me</button><button class="btn quiet" style="margin-top:10px" data-act="go" data-to="food">Meals and snacks</button>
     <h2>Limitations</h2><p class="soft">Turn on the ones your PT set. Exercises that conflict are left out of generated workouts and flagged in yours.</p>
     <div class="chips">${p.tagList.map(t => chip(t, p.limits.includes(t), 'limit', `data-t="${esc(t)}"`)).join('')}<button class="chip" data-act="addTag">Add another</button></div>
     <h2>Goals</h2><div class="chips">${GOALS.map(g => chip(g, p.goals.includes(g), 'goal', `data-t="${g}"`)).join('')}</div>
-    <h2>Equipment</h2><div class="chips">${chip('Bands', p.equipment.includes('bands'), 'equip', 'data-t="bands"')}${chip('Wall bands', p.equipment.includes('wall'), 'equip', 'data-t="wall"')}${chip('Dumbbells', p.equipment.includes('dumbbells'), 'equip', 'data-t="dumbbells"')}</div>
-    <h2>Strength days</h2><div class="card"><p>Workout A: ${strengthDays('A')}<br>Workout B: ${strengthDays('B')}</p><button class="btn quiet" data-act="wizStart">Change my week</button>
+    <h2>Equipment</h2><div class="chips">${chip('Bands', p.equipment.includes('bands'), 'equip', 'data-t="bands"')}${chip('Wall bands', p.equipment.includes('wall'), 'equip', 'data-t="wall"')}${chip('Dumbbells', p.equipment.includes('dumbbells'), 'equip', 'data-t="dumbbells"')}${chip('Gym', p.equipment.includes('gym'), 'equip', 'data-t="gym"')}</div>
+    <h2>Strength days</h2><div class="card"><p>Workout A: ${strengthDays('A')}<br>Workout B: ${strengthDays('B')}</p><button class="btn quiet" data-act="${hikeUi.on() && !hikeUi.over() ? 'hikeEdit' : 'wizStart'}">Change my week</button>
     ${stepper('Usual length', `${p.targetMin} min`, 'target')}<p class="soft small" style="margin:0">Without the walk. Used when the app generates a workout.</p></div>
     ${paceHtml()}
     <h2>Dumbbells</h2><p class="soft">Load changes move between these weights.</p><div class="chips">${p.weights.map(w => `<button class="chip" data-act="dropWeight" data-w="${esc(w)}" aria-label="Remove ${esc(w)} lb">${esc(w)} lb ×</button>`).join('')}<button class="chip" data-act="addWeight">Add a weight</button></div>
     <h2>Exercises</h2><button class="btn quiet" data-act="go" data-to="library">Open exercise library</button>
-    <h2>Your data</h2><p class="soft">Everything stays on this phone. Export a backup now and then, because deleting the app deletes its data.</p>
-    <div class="stack"><button class="btn quiet" data-act="exportJson">Export backup</button><button class="btn quiet" data-act="exportCsv">Export journal as a spreadsheet</button><button class="btn quiet" data-act="importPick">Import backup</button></div><p class="soft small" style="margin-top:24px">App version ${VERSION}. Updates install by themselves when you’re online.</p>`;
+    <h2>Your data</h2><p class="soft">Everything is saved on this phone${CHAT_URL && chat.code ? '. When you use the AI chat, it also sends what it needs to Anthropic' : ' and stays here'}. ${db.lastBackup ? `Last backup: ${longDate(db.lastBackup)}.` : 'No backup yet.'} Deleting the app deletes its data, so the Today tab reminds you every two weeks.</p>
+    <div class="stack"><button class="btn quiet" data-act="exportJson">Export backup</button><button class="btn quiet" data-act="exportCsv">Export journal as a spreadsheet</button><button class="btn quiet" data-act="importPick">Import a backup or details file</button></div><p class="soft small" style="margin-top:24px">App version ${VERSION}. Updates install by themselves when you’re online.</p>`;
   },
 
   library() {
@@ -434,8 +507,8 @@ const screens = {
     return `<button class="link" data-act="go" data-to="library">Back</button><h1>${id === 'new' ? 'New exercise' : esc(e.name)}</h1>${hasFigure(id) ? `<div class="card" style="margin-top:14px">${howHtml(id)}</div>` : ''}
     <form id="exForm" data-id="${esc(e.id)}"><label class="field"><span>Name</span><input name="name" value="${esc(e.name)}" required maxlength="60" autocomplete="off"></label>
     <label class="field"><span>Target area</span><select name="area">${options(AREAS.map(a => [a, a]), e.area)}</select></label>
-    <label class="field"><span>Equipment</span><select name="loadType">${options([['none', 'Bodyweight'], ['lb', 'Dumbbells'], ['band', 'Band'], ['wall', 'Wall band']], e.loadType)}</select></label>
-    <label class="field" data-for="lb"><span>Default load in pounds</span><input name="lb" type="number" inputmode="decimal" min="0" max="500" step="any" value="${e.loadType === 'lb' ? e.load : 5}"></label>
+    <label class="field"><span>Equipment</span><select name="loadType">${options([['none', 'Bodyweight'], ['lb', 'Dumbbells'], ['bar', 'Barbell or trap bar'], ['band', 'Band'], ['wall', 'Wall band']], e.loadType)}</select></label>
+    <label class="field" data-for="lb"><span>Default load in pounds</span><input name="lb" type="number" inputmode="decimal" min="0" max="500" step="any" value="${['lb', 'bar'].includes(e.loadType) ? e.load : 5}"></label>
     <label class="field" data-for="band"><span>Default band</span><select name="band">${options(BANDS.map((b, i) => [i, b]), e.loadType === 'band' ? e.load : 1)}</select></label>
     <label class="field" data-for="wall"><span>Default wall band</span><select name="wall">${options(WALL_BANDS.map((b, i) => [i, b]), e.loadType === 'wall' ? e.load : 1)}</select></label>
     <label class="field"><span>Counted in</span><select name="unit">${options([['reps', 'Reps'], ['sec', 'Seconds']], e.unit)}</select></label>
@@ -460,14 +533,15 @@ function itemHtml(d, id, b, i, n) {
 }
 
 /* ---------- actions ---------- */
+const planned = d => db.plan.find(x => x.id === d.id) ?? H.hikeItem(db, d.id, d.date);
 const asType = t => ACTIVITIES.includes(t) ? { type: t, isOther: false, other: '' } : { type: 'Walk', isOther: true, other: t };
 const draft = id => (db.drafts[id] ||= structuredClone(L.current(db.templates[id])));
 const toggle = (arr, v) => { const i = arr.indexOf(v); i < 0 ? arr.push(v) : arr.splice(i, 1); };
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 let audio, lock;
 function unlockAudio() { try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch {} }
-function begin(type, goal) {
-  if (!db.going) { unlockAudio(); db.going = { type, goal, date: now(), ms: 0, since: Date.now(), reached: false }; }
+function begin(type, goal, more = {}) {
+  if (!db.going) { wake(); db.going = { type, goal, date: now(), ms: 0, since: Date.now(), reached: false, ...more }; }
   go('going');
 }
 function wake() {
@@ -482,10 +556,11 @@ function chime() {
 async function share(name, type, text) {
   const file = new File([text], name, { type });
   if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  return true;
 }
 const pauseWalk = a => { a.walk = { ms: walkMs(a), since: null }; };
 
@@ -510,7 +585,7 @@ const actions = {
   undoSet() { const a = db.active; a.steps[a.i].log.pop(); a.timer = null; },
   hold() { wake(); const a = db.active; a.timer = { kind: 'hold', endsAt: Date.now() + a.steps[a.i].now.reps * 1000 }; },
   skipTimer() { db.active.timer = null; },
-  stepBy(d) { const a = db.active; if (a.i === a.steps.length) pauseWalk(a); a.i = clamp(a.i + +d.dir, 0, a.steps.length + 1); a.timer = null; scrollTo(0, 0); },
+  stepBy(d) { const a = db.active; if (a.i === a.steps.length) pauseWalk(a); a.i = clamp(a.i + +d.dir, 0, a.steps.length + 1); if (a.i === a.steps.length && !a.walkTarget) a.i = clamp(a.i + +d.dir, 0, a.steps.length + 1); a.timer = null; scrollTo(0, 0); },
   walkToggle() { wake(); const a = db.active; if (a.walk.since) pauseWalk(a); else a.walk.since = Date.now(); },
   walkAdj(d) { const a = db.active, on = a.walk.since; a.walk = { ms: Math.max(0, Math.round(walkMs(a) / 60000) + +d.dir) * 60000, since: on ? Date.now() : null }; },
   effort: d => { db.active.effort = +d.n; },
@@ -538,16 +613,70 @@ const actions = {
     if (!p.steps.some(s => s.did)) return toast('Mark at least one thing you did');
     L.savePast(db, p); db.past = null; toast('Workout added'); go('history');
   },
+  chatAsk(d) { sendMessage(d.t); },
+  chatApply(d) {
+    const m = chat.messages[d.i], t = L.tryChanges(db, m.changes); if (m.status !== 'open' || !t.lines.length) return;
+    const before = structuredClone(PLAN_KEYS.map(k => db[k]));
+    PLAN_KEYS.forEach(k => { if (t.next[k] !== undefined) db[k] = t.next[k]; }); db.planned = true;
+    m.status = 'applied'; m.lines = t.lines; chatUndo = { i: +d.i, before, after: planOf(db) }; saveChat(); toast('Your plan is updated');
+  },
+  chatNo(d) { const m = chat.messages[d.i]; m.lines = L.tryChanges(db, m.changes).lines; m.status = 'passed'; saveChat(); },
+  chatUndo() {
+    const u = chatUndo; chatUndo = null;
+    if (!u || planOf(db) !== u.after) return toast('Your plan has changed since, so this can’t be undone here');
+    PLAN_KEYS.forEach((k, n) => { if (u.before[n] === undefined) delete db[k]; else db[k] = u.before[n]; });
+    chat.messages[u.i].status = 'open'; saveChat(); toast('Changes undone');
+  },
+  chatOptions() { openSheet(`<h2>Chat options</h2><div class="chips">${chip('Share my daily notes', chat.notes, 'chatNotes')}${chip('Share About me', !!chat.about, 'chatAbout')}</div><p class="soft small">Daily notes covers the last two weeks. About me includes your health and food notes, so the AI can take them into account. Both are off unless you turn them on.</p><div class="stack"><button class="btn quiet" data-act="chatNew">Start a new chat</button><button class="btn danger" data-act="chatForget">Turn off the chat on this phone</button><button class="btn quiet" data-act="closeSheet">Close</button></div>`); },
+  chatNotes() { chat.notes = !chat.notes; saveChat(); actions.chatOptions(); },
+  chatAbout() { chat.about = !chat.about; saveChat(); actions.chatOptions(); },
+  chatNew() { chatRun++; chatBusy = false; chat.messages = []; chatUndo = null; chatError = ''; saveChat(); closeSheet(); },
+  chatForget() { chatRun++; chatBusy = false; Object.assign(chat, { code: '', messages: [], draft: '', notes: false, about: false }); chatUndo = null; chatError = ''; saveChat(); closeSheet(); go('week'); },
   older() { journalDays += 28; },
   actNew(d) { db.act = { mode: d.mode, type: 'Walk', isOther: false, other: '', min: 30, distance: null, effort: null, pain: null, date: d.date, repeat: true, back: route().join('/') }; go('act'); },
-  actLog(d) { const p = db.plan.find(x => x.id === d.id); actions.actNew({ mode: 'log', date: d.date }); Object.assign(db.act, asType(p.type), { min: p.min }); },
+  actLog(d) { const p = planned(d); actions.actNew({ mode: 'log', date: d.date }); Object.assign(db.act, asType(p.type), { min: p.min, hike: p.hike }); },
   planEdit(d) { const p = db.plan.find(x => x.id === d.id); actions.actNew({ mode: 'plan', date: d.date }); Object.assign(db.act, asType(p.type), { id: p.id, min: p.min, repeat: !p.date }); },
   actEdit(d) { const x = db.activities.find(a => a.id === d.id); actions.actNew({ mode: 'log', date: x.date }); Object.assign(db.act, x, asType(x.type)); },
   actType(d) { const a = db.act; a.isOther = !d.t; if (d.t) a.type = d.t; },
+
+  hikeNew() { db.hikeForm = { goal: { date: L.addDays(L.weekOf(now())[0], 35 * 7 + 5), trail: '', km: '', gain: '', altitude: '' }, days: { ...H.DEFAULT_DAYS }, routine: true, keep: false }; go('hikeset'); },
+  hikeEdit() { const h = db.hike; db.hikeForm = { edit: true, goal: { trail: '', km: '', gain: '', altitude: '', ...h.goal }, days: { ...H.hikeDays(db, now()) } }; go('hikeset'); },
+  hikeCancel() { const e = db.hikeForm?.edit; db.hikeForm = null; go(e ? 'hike' : 'week'); },
+  hikeSet(d) { db.hikeForm[d.k] = !!d.v; },
+  hikeSave() {
+    const z = db.hikeForm;
+    if (!z.goal.date || z.goal.date <= now()) return toast('Pick a date in the future');
+    if (z.edit) H.changeHike(db, z); else { H.startHike(db, z); db.planned = true; }
+    db.hikeForm = null; toast(z.edit ? 'Hiking plan updated' : 'Your hiking plan is set'); go('hike');
+  },
+  hikeStop() { ask('Stop the hiking plan?', 'Its sessions leave your week from today on. Everything you’ve logged stays, and so do your workouts.', 'Stop the plan', () => { H.stopHike(db); go('week'); }); },
+  hikeMove(d) {
+    const p = planned(d), can = L.weekOf(d.date).filter(x => H.moveHike(structuredClone(db), d.id, d.date, x));
+    openSheet(`<h2>Move ${esc(p.type.toLowerCase())}</h2><p>Just for this week.</p><div class="stack">${can.map(x => { const on = L.dayItems(db, x).planned.filter(i => i.status === 'planned').map(itemName).join(', '); return `<button class="btn quiet" data-act="hikeMoveTo" data-id="${esc(d.id)}" data-date="${d.date}" data-to="${x}"><span>${DAYS[L.dayOf(x)]}${on ? `<br><small class="soft">${esc(on)}</small>` : ''}</span></button>`; }).join('') || '<p class="soft">There’s no other day left this week.</p>'}<button class="btn quiet" data-act="closeSheet">Cancel</button></div>`);
+  },
+  hikeMoveTo(d) { closeSheet(); if (H.moveHike(db, d.id, d.date, d.to)) toast(`Moved to ${DAYS[L.dayOf(d.to)]}`); },
+  hingeYes() { const v = H.takeHinge(db, now()); if (v) toast(`Saved as version ${v.v}`); },
+  hingeNo(d) { db.hike.hingeNo = +d.i; },
+  habit(d) { const c = (db.checkins[d.date] ||= {}); c[d.k] = !c[d.k]; },
+  checkSet(d) { const c = (db.checkins[d.date] ||= {}), v = isNaN(d.n) ? d.n : +d.n; c[d.k] = c[d.k] === v ? null : v; },
+  lowDay(d) {
+    const lift = L.dayItems(db, d.date).planned.find(i => i.kind === 'strength' && i.status === 'planned'), hurts = (db.checkins[d.date]?.pain ?? 0) >= 4 || db.checkins[d.date]?.aches === 'all';
+    openSheet(`<h2>Make today easier</h2><p>What’s planned today is skipped, with no penalty.</p><div class="stack">${hurts ? '' : `<button class="btn quiet" data-act="easyDay" data-date="${d.date}" data-how="walk">15 minute walk</button>${lift && !db.active ? `<button class="btn quiet" data-act="easyDay" data-date="${d.date}" data-how="mini" data-id="${lift.id}"><span>Mini workout<br><small class="soft">1 set each: legs, press, row, hip thrust</small></span></button>` : ''}`}<button class="btn quiet" data-act="easyDay" data-date="${d.date}" data-how="rest">Rest</button><button class="btn quiet" data-act="closeSheet">Keep the plan</button></div>`);
+  },
+  lightStart() { R.startLight(db); toast('Lighter week started'); },
+  lightEnd() { R.endLight(db); toast('Back to your normal plan'); },
+  easyDay(d) {
+    closeSheet();
+    for (const i of L.dayItems(db, d.date).planned) if (i.status === 'planned' && !i.plan?.goal && !i.plan?.swap && !(d.how === 'mini' && i.kind === 'strength')) L.toggleSkip(db, i.plan?.id || i.id, d.date);
+    if (d.how === 'mini') { wake(); db.active = L.startSession(db, d.id, new Date(), null, true); return go('session'); }
+    if (d.how === 'walk') db.plan.push({ id: L.uid(), type: 'Walk', min: 15, date: d.date, swap: true });
+    toast(d.how === 'rest' ? 'Today is a rest day' : 'Swapped for a 15 minute walk');
+  },
+  chartPick(d) { hikeUi.pick(d); },
   actRepeat: d => { db.act.repeat = !!d.v; },
   actEffort: d => { db.act.effort = db.act.effort === +d.n ? null : +d.n; },
   actPain: d => { db.act.pain = db.act.pain === +d.n ? null : +d.n; },
-  goingStart(d) { const p = db.plan.find(x => x.id === d.id); begin(p.type, p.min); },
+  goingStart(d) { const p = planned(d); begin(p.type, p.min, p.hike ? { hike: p.hike, parts: p.parts, breaks: p.breaks, tips: p.tips } : {}); },
   goingFromForm() {
     const a = db.act, type = (a.isOther ? a.other : a.type).trim();
     if (!type) return toast('Say what the activity is');
@@ -557,7 +686,7 @@ const actions = {
   goingFinish() {
     const g = db.going; g.ms = L.elapsed(g); g.since = null;
     actions.actNew({ mode: 'log', date: g.date });
-    Object.assign(db.act, asType(g.type), { min: Math.max(1, Math.round(g.ms / 60000)), timed: true, back: 'going' });
+    Object.assign(db.act, asType(g.type), { min: Math.max(1, Math.round(g.ms / 60000)), hike: g.hike, timed: true, back: 'going' });
   },
   goingDrop() { ask('Throw this away?', 'The time won’t be saved.', 'Throw away', () => { db.going = null; go('today'); }); },
   actCancel() { const b = db.act.back; db.act = null; go(b); },
@@ -566,7 +695,7 @@ const actions = {
     if (!type) return toast('Say what the activity is');
     if (!(min >= 1 && min <= 1440)) return toast('Enter the minutes');
     if (a.mode === 'log' && (!a.date || a.date > now())) return toast('Pick a date that isn’t in the future');
-    if (a.mode === 'plan') L.savePlan(db, { ...a, type, min }); else L.saveActivity(db, { ...a, type, min, distance: a.isOther || ['Elliptical', 'Yoga', 'Stretching'].includes(type) ? null : distance });
+    if (a.mode === 'plan') L.savePlan(db, { ...a, type, min }); else L.saveActivity(db, { ...a, type, min, distance: a.isOther || ['Elliptical', 'Yoga', 'Stretching', 'Pilates'].includes(type) ? null : distance });
     if (a.timed) db.going = null;
     db.act = null; toast(a.mode === 'plan' ? 'Added to your plan' : 'Activity saved'); go(a.timed ? 'today' : a.back);
   },
@@ -613,7 +742,7 @@ const actions = {
   dropSession() { closeSheet(); db.active = null; lock?.release(); go('today'); },
   finish() {
     const a = db.active;
-    const s = { id: a.id, templateId: a.templateId, version: a.version, date: a.date, startedAt: a.startedAt, endedAt: new Date().toISOString(), minutes: a.minutes ?? null,
+    const s = { id: a.id, templateId: a.templateId, version: a.version, date: a.date, startedAt: a.startedAt, endedAt: new Date().toISOString(), minutes: a.minutes ?? null, ...(a.mini ? { mini: true } : {}),
       steps: a.steps.map(({ now, ...rest }) => rest), walkMin: Math.round(walkMs(a) / 60000), effort: a.effort, pain: a.pain };
     db.sessions.push(s);
     L.updateSuggestions(db, s);
@@ -669,7 +798,11 @@ const actions = {
     ask('Remove this exercise?', 'It won’t be offered any more. Past workouts keep it.', 'Remove', () => { L.exById(db, d.id).archived = true; go('library'); });
   },
 
-  exportJson: () => share(`workout-backup-${L.ymd(new Date())}.json`, 'application/json', JSON.stringify(db)),
+  async exportJson() {
+    if (!await share(`workout-backup-${now()}.json`, 'application/json', JSON.stringify(db))) return;
+    db.lastBackup = now(); db.backupLater = null; save(); render(); toast('Backup saved');
+  },
+  backupLater() { db.backupLater = L.addDays(now(), 3); },
   exportCsv: () => db.sessions.length || db.activities.length || Object.keys(db.notes).length ? share(`workouts-${L.ymd(new Date())}.csv`, 'text/csv', L.toCsv(db)) : toast('Nothing to export yet'),
   rawExport: () => share('workout-unreadable.json', 'application/json', localStorage.getItem(KEY) || ''),
   importPick: () => $('#importFile').click(),
@@ -685,6 +818,11 @@ document.addEventListener('click', ev => {
 // Typed text is saved as it goes, without a redraw that would interrupt typing.
 document.addEventListener('input', ev => {
   const k = ev.target.dataset.input, v = ev.target.value;
+  if (k === 'chat') { chat.draft = v; saveChat(); return; }
+  const ab = ev.target.dataset.about;
+  if (ab) { db.about[ab] = v; save(); return; }
+  const hf = ev.target.dataset.hike;
+  if (hf) { db.hikeForm.goal[hf] = v; save(); return; }
   if (k === 'note') { if (v.trim()) db.notes[ev.target.dataset.date] = v; else delete db.notes[ev.target.dataset.date]; }
   else if (k === 'wizOther') db.wiz.other = v;
   else if (k && db.act) db.act[k] = v;
@@ -695,6 +833,9 @@ document.addEventListener('change', ev => {
   // No redraw here: it would close the phone's date picker.
   if (c === 'pastDate') { db.past.date = ev.target.value; $('#sameDay').textContent = sameDay(db.past); }
   if (c === 'pastTook') { const n = Math.round(Number(ev.target.value)); db.past.tookMin = n > 0 ? Math.min(n, 240) : null; }
+  if (c === 'hikeDate') { db.hikeForm.goal.date = ev.target.value; $('#hikeStartNote').textContent = hikeUi.startNote(ev.target.value); }
+  if (c === 'hikeDay') { db.hikeForm.days[ev.target.dataset.k] = +ev.target.value; save(); render(); return; }
+  if (c === 'hikeCheck') toggle(db.hike.checks, ev.target.dataset.k);
   if (c === 'wizType') { db.wiz.per[ev.target.dataset.d].type = ev.target.value; save(); render(); return; }
   if (c) save();
   if (ev.target.name === 'loadType') syncForm();
@@ -702,6 +843,8 @@ document.addEventListener('change', ev => {
 document.addEventListener('submit', ev => {
   ev.preventDefault();
   const f = new FormData(ev.target);
+  if (ev.target.id === 'chatForm') return void sendMessage(chat.draft);
+  if (ev.target.id === 'codeForm') return void startChat(f.get('code').trim());
   if (ev.target.id === 'tagForm') {
     const t = f.get('tag').trim(); if (!t) return;
     if (!db.profile.tagList.includes(t)) db.profile.tagList.push(t);
@@ -716,8 +859,8 @@ document.addEventListener('submit', ev => {
   if (ev.target.id === 'exForm') {
     const type = f.get('loadType'), id = ev.target.dataset.id, name = f.get('name').trim();
     if (!name) return toast('Give the exercise a name');
-    const e = { id: id === 'new' ? L.uid() : id, name, area: f.get('area'), loadType: type, equipment: { none: 'none', lb: 'dumbbells', band: 'bands', wall: 'wall' }[type],
-      load: type === 'lb' ? Number(f.get('lb')) || 0 : type === 'band' || type === 'wall' ? +f.get(type) : 0, unit: f.get('unit'), perSide: !!f.get('perSide'),
+    const e = { id: id === 'new' ? L.uid() : id, name, area: f.get('area'), loadType: type, equipment: { none: 'none', lb: 'dumbbells', bar: 'gym', band: 'bands', wall: 'wall' }[type],
+      load: type === 'lb' || type === 'bar' ? Number(f.get('lb')) || 0 : type === 'band' || type === 'wall' ? +f.get(type) : 0, unit: f.get('unit'), perSide: !!f.get('perSide'),
       tags: [...ev.target.querySelectorAll('.chip[aria-pressed=true]')].map(b => b.dataset.t) };
     const at = db.exercises.findIndex(x => x.id === id);
     if (at < 0) db.exercises.push(e);
@@ -729,12 +872,18 @@ document.addEventListener('submit', ev => {
     save(); toast('Exercise saved'); go('library');
   }
 });
-function syncForm() { const f = $('#exForm'); if (f) f.querySelectorAll('[data-for]').forEach(l => l.hidden = l.dataset.for !== f.elements.loadType.value); }
+function syncForm() { const f = $('#exForm'); if (f) f.querySelectorAll('[data-for]').forEach(l => l.hidden = l.dataset.for !== f.elements.loadType.value.replace('bar', 'lb')); }
 $('#importFile').addEventListener('change', async ev => {
   const file = ev.target.files[0]; ev.target.value = ''; if (!file) return;
   try {
-    const data = L.checkBackup(JSON.parse(await file.text()));
-    ask('Replace everything with this backup?', `It has ${data.sessions.length} strength workouts and ${data.activities?.length || 0} other activities. What’s in the app now will be replaced.`, 'Replace', () => { db = data; L.upgrade(db); loadFailed = false; toast('Backup imported'); go('today'); });
+    const raw = JSON.parse(await file.text());
+    if (raw?.kind === 'about-me') return ask('Load these details?', 'Your goals, health and food notes in About me will be replaced. Workouts and everything you’ve logged stay as they are.', 'Load', () => {
+      for (const [k, v] of Object.entries(raw.about ?? {})) if (typeof v === 'string') db.about[k] = v.slice(0, 3000);
+      if (Array.isArray(raw.weights)) db.profile.weights = [...new Set([...db.profile.weights, ...raw.weights.filter(w => w > 0 && w <= 500)])].sort((a, b) => a - b);
+      toast('Details loaded'); go('about');
+    }, false);
+    const data = L.checkBackup(raw);
+    ask('Replace everything with this backup?', `It has ${data.sessions.length} strength workouts and ${data.activities?.length || 0} other activities. What’s in the app now will be replaced.`, 'Replace', () => { db = data; L.upgrade(db); db.lastBackup = now(); loadFailed = false; toast('Backup imported'); go('today'); });
   } catch { toast('That file is not a backup from this app.'); }
 });
 
@@ -743,6 +892,14 @@ function tickGoing() {
   const ms = L.elapsed(g), goal = g.goal * 60000, bar = $('[data-bar]');
   document.querySelectorAll('[data-clock=going]').forEach(e => e.textContent = clock(ms));
   if (bar) bar.style.setProperty('--p', `${Math.min(100, ms / goal * 100)}%`);
+  if (g.parts) {
+    let left = ms / 1000, i = 0; while (i < g.parts.length - 1 && left >= g.parts[i].sec) left -= g.parts[i++].sec;
+    const p = g.parts[i], set = (k, t) => { const e = $(`[data-part=${k}]`); if (e && e.textContent !== t) e.textContent = t; }, end = left >= p.sec;
+    set('name', end ? 'All done' : p.of ? `${p.name}, ${p.of}` : p.name); set('left', clock(Math.max(0, p.sec - left) * 1000 + 999)); set('next', g.parts[i + 1] ? `Next: ${g.parts[i + 1].name.toLowerCase()}` : '');
+    if ((g.part ?? 0) !== i) { g.part = i; save(); if (left < 3) chime(); }
+  }
+  const stop = g.breaks?.findLast(b => ms >= b.at * 60000);
+  if (stop && (g.told ?? 0) < stop.at) { g.told = stop.at; save(); if (ms - stop.at * 60000 < 60000) { chime(); toast(stop.text); } }
   if (g.goal && !g.reached && ms >= goal) { g.reached = true; save(); if (ms - goal < 3000) chime(); toast(`${g.goal} minutes done`); }
 }
 function tick() {
@@ -765,7 +922,7 @@ navigator.storage?.persist?.();
 // reload into it. Never during a workout or while something is being filled in.
 let updateReady = false;
 function applyUpdate() {
-  if (updateReady && !['session', 'exercise', 'add', 'act', 'day', 'setup'].includes(route()[0]) && !$('#sheet').open) { updateReady = false; location.reload(); }
+  if (updateReady && !['session', 'exercise', 'add', 'act', 'day', 'setup', 'chat', 'hikeset', 'checkin', 'about'].includes(route()[0]) && !$('#sheet').open) { updateReady = false; location.reload(); }
 }
 if ('serviceWorker' in navigator) {
   const sw = navigator.serviceWorker, hadOne = !!sw.controller;
