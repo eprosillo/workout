@@ -8,6 +8,7 @@ export const WEIGHTS = [5, 7, 10]; // dumbbells she uses, in lb
 export const REST = 20;
 export const AREAS = ['Glutes', 'Legs', 'Back', 'Chest', 'Shoulders', 'Arms', 'Core', 'Mobility'];
 export const ACTIVITIES = ['Walk', 'Jog', 'Run', 'Elliptical', 'Bike', 'Swim', 'Yoga', 'Stretching'];
+export const CARDIO = ACTIVITIES.slice(0, 6);
 export const TAGS = ['Deep knee bend', 'Kneeling', 'Overhead', 'Lower back load', 'Twisting', 'Wrist load', 'Single-leg balance', 'Lying face up'];
 
 // tags: what the move involves. It conflicts when the same tag is on in her profile.
@@ -80,7 +81,6 @@ export function freshDb(now = new Date().toISOString()) {
     profile: {
       goals: ['General fitness', 'Strength', 'Weight loss'],
       equipment: ['bands', 'dumbbells'],
-      days: { A: 1, B: 5 },
       targetMin: 20,
       weights: [...WEIGHTS],
       limits: [], // she sets these with her PT
@@ -93,6 +93,7 @@ export function freshDb(now = new Date().toISOString()) {
     },
     drafts: {},
     since: local(now), // days before this never count as missed
+    schedule: [{ from: '2000-01-01', days: { A: [1], B: [5] } }], // strength days, newest last
     plan: [], // other activities: weekly { day, from, to } or one-off { date }
     activities: [], // what she did
     notes: {}, // one per day

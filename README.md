@@ -1,6 +1,6 @@
 # Workout
 
-A single-user fitness planner and journal: two strength workouts, a weekly plan of other activities, and daily notes. No accounts and no server: data stays in the phone's browser storage.
+A single-user fitness planner and journal: two alternating strength workouts, a guided week planner, other activities, and daily notes. No accounts and no server: data stays in the phone's browser storage.
 
 - Run: `npm start`, then open http://localhost:4173
 - Test: `npm test`

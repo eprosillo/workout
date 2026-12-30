@@ -319,3 +319,46 @@ test('a timer keeps time while the app is closed, and stops while paused', () =>
   assert.equal(L.elapsed({ ms: 60000, since: 1000 }, 1000 + 25 * 60000), 26 * 60000);
   assert.equal(L.elapsed({ ms: 60000, since: null }, 9e12), 60000);
 });
+
+const plan3 = { start: '2026-12-28', strength: [5, 1, 3], activities: [{ day: 2, type: 'Walk', min: 30 }, { day: 6, type: 'Elliptical', min: 25 }] };
+test('three strength days alternate A, B, A and each is tracked separately', () => {
+  const db = weekDb(); L.applyWeek(db, plan3);
+  assert.deepEqual(L.daysOn(db, '2026-12-30'), { A: [1, 5], B: [3] });
+  const next = d => { const n = L.nextWorkout(db, L.parseYmd(d)); return `${n.id} ${L.ymd(n.date)}`; };
+  assert.equal(next('2026-12-28'), 'A 2026-12-28');
+  db.sessions.push({ ...finished(db), date: '2026-12-28', startedAt: '2026-12-28T17:00:00Z' });
+  assert.deepEqual([next('2026-12-28'), st(db, '2027-01-01', '2026-12-29')], ['B 2026-12-30', ['A:planned']]);
+  db.sessions.push({ ...finished(db), date: '2026-12-31', startedAt: '2026-12-31T17:00:00Z' });
+  assert.deepEqual(st(db, '2027-01-01', '2026-12-31'), ['A:moved']);
+});
+test('a new week replaces the repeating plan but not the past or one-offs', () => {
+  const db = weekDb();
+  L.savePlan(db, { type: 'Jog', min: 20, date: '2026-12-29', repeat: true }, '2026-12-28');
+  L.savePlan(db, { type: 'Swim', min: 40, date: '2027-01-05', repeat: false }, '2026-12-28');
+  L.applyWeek(db, { ...plan3, start: '2027-01-04' });
+  assert.deepEqual([st(db, '2026-12-29', '2027-01-04'), st(db, '2026-12-30', '2027-01-04')], [['Jog:missed'], []]);
+  assert.deepEqual(st(db, '2027-01-05', '2027-01-04'), ['Swim:planned', 'Walk:planned']);
+  L.applyWeek(db, { start: '2027-01-11', strength: [2], activities: [] });
+  assert.deepEqual([st(db, '2027-01-06', '2027-01-04'), st(db, '2027-01-12', '2027-01-04'), st(db, '2027-01-19', '2027-01-04')], [['B:planned'], ['A:planned'], ['A:planned']]);
+  assert.deepEqual(st(db, '2026-12-29', '2027-01-04'), ['Jog:missed']);
+});
+test('no strength days means no next workout', () => {
+  const db = weekDb(); L.applyWeek(db, { start: '2026-12-28', strength: [], activities: [] });
+  assert.equal(L.nextWorkout(db, MON), null);
+});
+test('suggested days: right count, no repeats, cardio avoids strength while it can', () => {
+  for (let s = 0; s <= 7; s++) for (let c = 0; c <= 7; c++) {
+    const a = L.spreadStrength(s), b = L.spreadCardio(c, a);
+    assert.deepEqual([new Set(a).size, new Set(b).size], [s, c]);
+    if (s + c <= 7) assert.ok(!b.some(d => a.includes(d)), `${s} ${c}`);
+  }
+});
+test('advice spots back-to-back strength, also Sunday to Monday, and rest days', () => {
+  assert.deepEqual(L.weekAdvice([1, 3, 5], [2]), { backToBack: [], restDays: 3 });
+  assert.deepEqual(L.weekAdvice([0, 1], [2, 3, 4, 5, 6]), { backToBack: [0], restDays: 0 });
+});
+test('version 9 strength days carry over', () => {
+  const db = freshDb(); delete db.schedule; db.profile.days = { A: 2, B: 6 };
+  L.upgrade(db); L.upgrade(db);
+  assert.deepEqual([L.daysOn(db, '2026-12-29'), db.profile.days], [{ A: [2], B: [6] }, undefined]);
+});

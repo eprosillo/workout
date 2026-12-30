@@ -1,7 +1,7 @@
-import { freshDb, ACTIVITIES, AREAS, BANDS } from './seed.js';
+import { freshDb, ACTIVITIES, AREAS, BANDS, CARDIO } from './seed.js';
 import * as L from './logic.js';
 
-const VERSION = 9; // keep in step with CACHE in sw.js
+const VERSION = 10; // keep in step with CACHE in sw.js
 const KEY = 'workout-v1';
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -51,7 +51,7 @@ function ask(title, body, yes, fn, danger = true) {
 const route = () => (location.hash.slice(2) || 'today').split('/').map(decodeURIComponent);
 const go = path => { if (location.hash === '#/' + path) render(true); else location.hash = '#/' + path; };
 const TABS = [['today', 'Today'], ['week', 'Week'], ['workouts', 'Workouts'], ['history', 'Journal'], ['profile', 'Profile']];
-const TAB_OF = { prep: 'today', day: 'week', act: 'week', going: 'today', edit: 'workouts', versions: 'workouts', log: 'history', add: 'history', library: 'profile', exercise: 'profile' };
+const TAB_OF = { prep: 'today', day: 'week', act: 'week', setup: 'week', going: 'today', edit: 'workouts', versions: 'workouts', log: 'history', add: 'history', library: 'profile', exercise: 'profile' };
 
 function render(top = false) {
   const [name, arg] = route();
@@ -161,13 +161,64 @@ function itemCard(i, date) {
     ${open && i.kind === 'activity' && date === now() ? `<button class="link" data-act="skip" ${at}>Skip this one</button> &nbsp; <button class="link" data-act="planEdit" ${at}>Change plan</button>` : ''}</div>`;
 }
 
+/* ---------- Plan my week ---------- */
+const WEEK = [1, 2, 3, 4, 5, 6, 0];
+const listDays = ds => { const n = [...ds].sort(L.mondayFirst).map(d => DAYS[d]); return n.length < 2 ? n.join('') : `${n.slice(0, -1).join(', ')} and ${n.at(-1)}`; };
+const strengthDays = id => listDays(L.daysOn(db, now())[id]) || 'Not scheduled';
+const nextMonday = () => L.addDays(L.weekOf(now())[0], 7);
+const wizSteps = z => ['strength', 'cardio', ...(z.cardio.length ? ['kinds'] : []), 'extra', 'review'];
+const wizKinds = z => [...new Set([...z.kinds, ...(z.isOther && z.other.trim() ? [z.other.trim()] : [])])];
+// Give each cardio day an activity, keeping what she already chose for it.
+function wizFill(z) {
+  const kinds = wizKinds(z), old = z.per; z.per = {};
+  [...z.cardio].sort(L.mondayFirst).forEach((d, i) => { z.per[d] = old[d] && kinds.includes(old[d].type) ? old[d] : { type: kinds[i % kinds.length], min: z.min }; });
+}
+const wizRest = z => WEEK.filter(d => !z.strength.includes(d) && !z.cardio.includes(d));
+const wizActs = z => [...z.cardio.map(d => ({ day: d, ...z.per[d] })), ...(z.stretch ? wizRest(z).map(d => ({ day: d, type: 'Stretching', min: 10 })) : [])];
+function dayPicker(z, k, q) {
+  return `<h2 id="dq">${q}</h2><div class="chips" role="group" aria-labelledby="dq">${WEEK.map(d => chip(DAYS[d].slice(0, 3), z[k].includes(d), 'wizDay', `data-k="${k}" data-d="${d}" aria-label="${DAYS[d]}"`)).join('')}</div>`;
+}
+const countPicker = (z, k, max) => `<div class="chips" role="group" aria-label="Number of days">${Array.from({ length: max + 1 }, (_, n) => chip(n ? String(n) : 'None', z[k].length === n, 'wizCount', `data-k="${k}" data-n="${n}"`)).join('')}</div>`;
+const wizScreens = {
+  strength: z => { const b = L.weekAdvice(z.strength, []).backToBack; return `<h1>How many days of strength training?</h1><p class="soft">The app alternates Workout A and Workout B.</p>${countPicker(z, 'strength', 5)}
+    ${z.strength.length ? dayPicker(z, 'strength', 'Which days?') : ''}${b.length ? `<p class="note">${listDays(b)} ${b.length > 1 ? 'are' : 'is'} followed by another strength day. A day in between gives your muscles time to recover.</p>` : ''}`; },
+  cardio: z => { const both = z.cardio.filter(d => z.strength.includes(d)); return `<h1>How many days of cardio?</h1><p class="soft">Walks count too. This is on top of the walk after strength workouts.</p>${countPicker(z, 'cardio', 7)}
+    ${z.cardio.length ? dayPicker(z, 'cardio', 'Which days?') : ''}${both.length ? `<p class="note">${listDays(both)} will have strength and cardio. That’s fine if you have the time and energy.</p>` : ''}`; },
+  kinds: z => `<h1>What kind of cardio?</h1><p class="soft">Pick one or more. You can change each day at the end.</p><div class="chips" role="group" aria-label="Kinds of cardio">${[...new Set([...CARDIO, ...z.kinds])].map(t => chip(t, z.kinds.includes(t), 'wizKind', `data-t="${esc(t)}"`)).join('')}${chip('Something else', z.isOther, 'wizOther')}</div>
+    ${z.isOther ? `<label class="field"><span>What is it?</span><input data-input="wizOther" value="${esc(z.other)}" maxlength="40" autocomplete="off"></label>` : ''}
+    ${z.kinds.some(k => ['Jog', 'Run'].includes(k)) ? '<p class="note">Check with your PT before adding jogging or running.</p>' : ''}
+    <h2>How long each time?</h2>${stepper('Minutes', z.min, 'wizMin')}`,
+  extra: z => { const rest = wizRest(z); return `<h1>Two last things</h1>${rest.length ? `<h2 id="sq">Add 10 minutes of stretching on your free days?</h2><p class="soft">${listDays(rest)}</p><div class="chips" role="group" aria-labelledby="sq">${chip('Yes', z.stretch, 'wizStretch', 'data-v="1"')}${chip('No', !z.stretch, 'wizStretch', 'data-v=""')}</div>` : '<p class="note">You have no free day. Think about leaving one to rest.</p>'}
+    <h2 id="wq">When should it start?</h2><div class="chips" role="group" aria-labelledby="wq">${chip('Today', z.start === 'today', 'wizWhen', 'data-v="today"')}${chip('Next Monday', z.start === 'monday', 'wizWhen', 'data-v="monday"')}</div>`; },
+  review: z => {
+    const lift = L.assignStrength(z.strength), adv = L.weekAdvice(z.strength, z.cardio), acts = wizActs(z), sum = l => l.reduce((n, x) => n + x, 0);
+    const lifts = ['A', 'B'].flatMap(id => lift[id].map(() => { const v = L.current(db.templates[id]); return L.estimateMinutes(db, v) + v.walkMin; }));
+    const kinds = [...new Set([...wizKinds(z), ...CARDIO])];
+    return `<h1>Your week</h1><p class="soft">${z.strength.length} strength, ${z.cardio.length} cardio, about ${sum(lifts) + sum(acts.map(a => a.min))} active minutes in all.</p>
+    ${WEEK.map(d => { const id = ['A', 'B'].find(k => lift[k].includes(d)), c = z.cardio.includes(d) && z.per[d], stretch = z.stretch && wizRest(z).includes(d);
+      return `<div class="item"><b>${DAYS[d]}</b>${id ? `<div class="line" style="--c:var(--main);margin-top:8px"><span>${esc(db.templates[id].name)}</span><span class="soft">Strength</span></div>` : ''}${stretch ? '<div class="line" style="--c:var(--cooldown);margin-top:8px"><span>Stretching</span><span class="soft">10 min</span></div>' : ''}
+      ${c ? `<label class="field" style="margin:10px 0 4px"><span class="vh">Cardio on ${DAYS[d]}</span><select data-change="wizType" data-d="${d}">${options([...new Set([c.type, ...kinds])].map(k => [k, k]), c.type)}</select></label>${stepper('Minutes', c.min, 'wizDayMin', `data-d="${d}"`)}` : ''}${!id && !c && !stretch ? '<br><span class="soft">Rest</span>' : ''}</div>`; }).join('')}
+    ${adv.backToBack.length ? `<p class="note">You have strength on back-to-back days, starting ${listDays(adv.backToBack)}.</p>` : ''}${adv.restDays ? '' : '<p class="note">There’s no rest day in this week.</p>'}
+    <p class="soft small" style="margin-top:14px">${z.start === 'today' ? 'Starts today' : `Starts ${longDate(nextMonday())}`} and repeats every week. It replaces your current repeating week. One-time plans and everything you’ve logged stay.</p>${ptNote}`; },
+};
+
 const screens = {
+  setup() {
+    const z = db.wiz; if (!z) return screens.week();
+    const steps = wizSteps(z), n = Math.min(z.step, steps.length - 1), last = n === steps.length - 1;
+    return `<div class="top"><button class="link" data-act="wizCancel">Cancel</button><span class="where">Step ${n + 1} of ${steps.length}</span><span style="width:52px"></span></div>
+    <div class="band" aria-hidden="true">${steps.map((_, i) => `<i style="--n:1;--c:var(--walk);--p:${i <= n ? 100 : 0}%"></i>`).join('')}</div>
+    ${wizScreens[steps[n]](z)}
+    <div class="row" style="margin-top:26px"><button class="btn quiet" data-act="wizStep" data-dir="-1" ${n ? '' : 'disabled'}>Back</button><button class="btn" data-act="${last ? 'wizSave' : 'wizStep'}" data-dir="1">${last ? 'Save my week' : 'Next'}</button></div>`;
+  },
+
+
   add() {
     const p = db.past;
     if (!p) return screens.history();
     const part = b => p.steps.some(s => s.block === b && s.did), missing = p.effort == null || p.pain == null;
     return `<button class="link" data-act="pastCancel">Cancel</button><h1>Add a past workout</h1><p class="soft">This starts as your full plan. Change anything that was different.</p>
-    <h2 id="pw">Which workout?</h2><div class="chips" role="group" aria-labelledby="pw">${['A', 'B'].map(id => chip(`${db.templates[id].name}, ${DAYS[db.profile.days[id]]}`, p.templateId === id, 'pastTpl', `data-id="${id}"`)).join('')}</div>
+    <h2 id="pw">Which workout?</h2><div class="chips" role="group" aria-labelledby="pw">${['A', 'B'].map(id => chip(db.templates[id].name, p.templateId === id, 'pastTpl', `data-id="${id}"`)).join('')}</div>
     <label class="field"><span>Date</span><input type="date" data-change="pastDate" value="${p.date}" max="${L.ymd(new Date())}" required></label><p class="bad" id="sameDay">${esc(sameDay(p))}</p>
     <h2>What you did</h2><p class="soft small">Tap an exercise to change its sets, reps or load.</p>
     ${p.steps.map((s, i) => s.block === 'main' ? pastItem(s, i) : '').join('')}
@@ -191,9 +242,11 @@ const screens = {
     ${cards ? `${lift && !a ? '<h2>Also today</h2>' : '<div style="height:14px"></div>'}${cards}` : ''}
     ${!lift && !cards && !a && !db.going ? '<p class="note">Nothing planned today. Rest days count too.</p>' : ''}
     <div class="row" style="margin-top:14px"><button class="btn quiet" data-act="actNew" data-mode="log" data-date="${date}">Log an activity</button><button class="btn quiet" data-act="go" data-to="day/${date}">${db.notes[date] ? 'Today’s note' : 'Add a note'}</button></div>
+    ${db.plan.length || db.planned ? '' : '<div class="note"><p><b>Plan your whole week.</b> Answer a few questions and it’s set up for you.</p><button class="btn" data-act="wizStart">Plan my week</button></div>'}
     ${suggestionsHtml()}
     ${lift && !a ? `<h2>What’s in it</h2>${planHtml(L.planFor(db, lift.id, todayMin()), true)}` : ''}
-    ${!lift && !a ? `<h2>Next strength workout</h2><div class="card"><p><b>${esc(db.templates[n.id].name)}</b><br><span class="soft">${n.inDays === 1 ? 'Tomorrow' : longDate(L.ymd(n.date))}</span></p><button class="btn quiet" data-act="go" data-to="prep/${n.id}">See it or start early</button></div>` : ''}`;
+    ${!lift && !a && !n ? '<h2>Strength</h2><div class="card"><p class="soft">No strength workouts coming up.</p><button class="btn quiet" data-act="go" data-to="prep/A">Do one anyway</button></div>' : ''}
+    ${!lift && !a && n ? `<h2>Next strength workout</h2><div class="card"><p><b>${esc(db.templates[n.id].name)}</b><br><span class="soft">${n.inDays === 1 ? 'Tomorrow' : longDate(L.ymd(n.date))}</span></p><button class="btn quiet" data-act="go" data-to="prep/${n.id}">See it or start early</button></div>` : ''}`;
   },
 
   prep(id) {
@@ -207,12 +260,13 @@ const screens = {
     return `<h1>${thisWeek ? 'This week' : 'Week'}</h1><p class="soft">${short(days[0])} to ${short(days[6])}</p>
     <div class="row"><button class="btn quiet" data-act="go" data-to="week/${L.addDays(days[0], -7)}">Earlier</button>${thisWeek ? '' : '<button class="btn quiet" data-act="go" data-to="week">This week</button>'}<button class="btn quiet" data-act="go" data-to="week/${L.addDays(days[0], 7)}">Later</button></div>
     <div class="card" style="margin-top:14px"><p style="margin:0"><b>${sum.done} of ${sum.planned} done</b>${sum.minutes ? `, ${sum.minutes} active minutes` : ''}</p>${sum.by.length ? `<p class="soft small" style="margin:4px 0 0">${sum.by.map(([k, n]) => `${esc(k)} ${n} min`).join(', ')}</p>` : ''}</div>
+    <button class="btn ${db.plan.length || db.planned ? 'quiet' : ''}" style="margin-top:12px" data-act="wizStart">${db.plan.length || db.planned ? 'Change my week' : 'Plan my week'}</button>
     <div class="days">${days.map(d => {
       const { planned, extra } = L.dayItems(db, d), all = [...planned, ...extra], dt = parseDay(d);
       return `<button class="dayrow ${d === now() ? 'is-today' : ''}" data-act="go" data-to="day/${d}"><span class="dow"><b>${dt.toLocaleDateString(undefined, { weekday: 'short' })}</b>${dt.getDate()}</span>
       <span class="what">${all.length ? all.map(i => `<span class="line" style="--c:var(--${i.kind === 'strength' ? 'main' : 'walk'})"><span>${esc(itemName(i))}</span><span class="${i.status === 'done' || i.status === 'moved' || !i.status ? 'ok' : 'soft'}">${statusText(i)}</span></span>`).join('') : `<span class="soft">${d < now() ? 'Nothing logged' : 'Nothing planned'}</span>`}${db.notes[d] ? `<span class="soft small clip">${esc(db.notes[d])}</span>` : ''}</span></button>`;
     }).join('')}</div>
-    ${db.plan.length ? '' : '<p class="note">Tap a day to plan a walk, run, elliptical or anything else. You can repeat it every week.</p>'}`;
+    <p class="soft small" style="margin-top:14px">Tap a day to add or change something.</p>`;
   },
 
   day(date) {
@@ -298,7 +352,7 @@ const screens = {
   workouts() {
     return `<h1>Workouts</h1><p class="soft">Every change is saved as a new version. The original is always kept.</p><div class="stack">${['A', 'B'].map(id => {
       const t = db.templates[id], v = L.current(t), bad = conflictCount(v);
-      return `<div class="card"><h2 style="margin:0">${esc(t.name)}</h2><p class="soft">${DAYS[db.profile.days[id]]}, about ${L.estimateMinutes(db, v)} min${plusWalk(v)}, version ${v.v}</p>
+      return `<div class="card"><h2 style="margin:0">${esc(t.name)}</h2><p class="soft">${strengthDays(id)}, about ${L.estimateMinutes(db, v)} min${plusWalk(v)}, version ${v.v}</p>
       <p>${v.main.map(i => esc(L.exById(db, i.exId).name)).join(', ')}</p>${bad ? `<p class="bad">${bad} to swap</p>` : ''}${db.drafts[id] ? '<p class="bad">Unsaved changes</p>' : ''}
       <div class="row"><button class="btn" data-act="go" data-to="edit/${id}">Edit</button><button class="btn quiet" data-act="go" data-to="versions/${id}">Versions</button></div></div>`;
     }).join('')}</div>`;
@@ -355,7 +409,7 @@ const screens = {
     <div class="chips">${p.tagList.map(t => chip(t, p.limits.includes(t), 'limit', `data-t="${esc(t)}"`)).join('')}<button class="chip" data-act="addTag">Add another</button></div>${ptNote}
     <h2>Goals</h2><div class="chips">${GOALS.map(g => chip(g, p.goals.includes(g), 'goal', `data-t="${g}"`)).join('')}</div>
     <h2>Equipment</h2><div class="chips">${chip('Bands', p.equipment.includes('bands'), 'equip', 'data-t="bands"')}${chip('Dumbbells', p.equipment.includes('dumbbells'), 'equip', 'data-t="dumbbells"')}</div>
-    <h2>Strength days</h2><div class="card">${['A', 'B'].map(id => `<label class="field" style="margin-top:0"><span>${esc(db.templates[id].name)}</span><select data-change="day" data-id="${id}">${options(DAYS.map((d, i) => [i, d]), p.days[id])}</select></label>`).join('')}
+    <h2>Strength days</h2><div class="card"><p>Workout A: ${strengthDays('A')}<br>Workout B: ${strengthDays('B')}</p><button class="btn quiet" data-act="wizStart">Change my week</button>
     ${stepper('Usual length', `${p.targetMin} min`, 'target')}<p class="soft small" style="margin:0">Without the walk. Used when the app generates a workout.</p></div>
     ${paceHtml()}
     <h2>Dumbbells</h2><p class="soft">Load changes move between these weights.</p><div class="chips">${p.weights.map(w => `<button class="chip" data-act="dropWeight" data-w="${esc(w)}" aria-label="Remove ${esc(w)} lb">${esc(w)} lb ×</button>`).join('')}<button class="chip" data-act="addWeight">Add a weight</button></div>
@@ -458,7 +512,7 @@ const actions = {
   effort: d => { db.active.effort = +d.n; },
   pain: d => { db.active.pain = +d.n; },
   hurt(d) { const s = db.active.steps[d.i]; s.hurt = !s.hurt; },
-  pastStart(d) { if (d.date) db.past = { ...L.startPast(db, d.id), date: d.date }; else if (db.past?.made !== now()) db.past = L.startPast(db, L.nextWorkout(db).id === 'A' ? 'B' : 'A'); pastOpen = null; go('add'); },
+  pastStart(d) { if (d.date) db.past = { ...L.startPast(db, d.id), date: d.date }; else if (db.past?.made !== now()) db.past = L.startPast(db, L.nextWorkout(db)?.id === 'A' ? 'B' : 'A'); pastOpen = null; go('add'); },
   pastTpl(d) { if (db.past.templateId !== d.id) { const { walkMin, tookMin, effort, pain } = db.past; db.past = { ...L.startPast(db, d.id), tookMin, effort, pain }; pastOpen = null; } },
   pastOpen(d) { pastOpen = pastOpen === +d.i ? null : +d.i; },
   pastDid(d) { const s = db.past.steps[d.i]; s.did = !s.did; if (!s.did) s.hurt = false; },
@@ -518,6 +572,35 @@ const actions = {
     ask('Remove this from your plan?', p.date ? 'It’s only planned for this day.' : `It will stop repeating every ${DAYS[p.day]} from this day on. What you’ve already logged stays.`, 'Remove', () => { L.removePlan(db, id, date < now() ? now() : date); db.act = null; go(back); });
   },
   skip(d) { L.toggleSkip(db, d.id, d.date); },
+  wizStart() {
+    const weekly = db.plan.filter(p => !p.date && !p.to), cardio = weekly.filter(p => p.type !== 'Stretching'), days = L.daysOn(db, now()), per = {};
+    for (const p of cardio) per[p.day] ??= { type: p.type, min: p.min };
+    const cd = Object.keys(per).map(Number), strength = [...days.A, ...days.B];
+    db.wiz = { step: 0, strength, cardio: cd.length || db.planned ? cd : L.spreadCardio(2, strength), kinds: cd.length ? [...new Set(Object.values(per).map(x => x.type))] : ['Walk'], isOther: false, other: '', min: cardio[0]?.min ?? 30, per,
+      stretch: weekly.some(p => p.type === 'Stretching'), start: 'today' };
+    go('setup');
+  },
+  wizCount(d) { const z = db.wiz, n = +d.n; if (z[d.k].length !== n) z[d.k] = d.k === 'strength' ? L.spreadStrength(n) : L.spreadCardio(n, z.strength); },
+  wizDay(d) { toggle(db.wiz[d.k], +d.d); },
+  wizKind(d) { toggle(db.wiz.kinds, d.t); },
+  wizOther() { db.wiz.isOther = !db.wiz.isOther; },
+  wizMin(d) { const z = db.wiz; z.min = clamp(z.min + d.dir * 5, 5, 240); Object.values(z.per).forEach(x => { x.min = z.min; }); },
+  wizStretch: d => { db.wiz.stretch = !!d.v; },
+  wizWhen: d => { db.wiz.start = d.v; },
+  wizDayMin(d) { const x = db.wiz.per[d.d]; x.min = clamp(x.min + d.dir * 5, 5, 240); },
+  wizStep(d) {
+    const z = db.wiz, dir = +d.dir;
+    if (dir > 0 && wizSteps(z)[z.step] === 'kinds' && !wizKinds(z).length) return toast('Pick at least one kind of cardio');
+    z.step = clamp(z.step + dir, 0, wizSteps(z).length - 1);
+    if (wizSteps(z)[z.step] === 'review' && z.cardio.length) wizFill(z);
+    scrollTo(0, 0);
+  },
+  wizCancel() { db.wiz = null; go('week'); },
+  wizSave() {
+    const z = db.wiz, start = z.start === 'today' ? now() : nextMonday();
+    L.applyWeek(db, { start, strength: z.strength, activities: wizActs(z) });
+    db.wiz = null; db.planned = true; toast('Your week is planned'); go(start === now() ? 'week' : `week/${start}`);
+  },
   endEarly() {
     openSheet(`<h2>End this workout?</h2><p>You can save what you’ve done so far, or throw it away.</p><div class="stack"><button class="btn" data-act="toFinish">Rate and save</button><button class="btn danger" data-act="dropSession">Throw it away</button><button class="btn quiet" data-act="closeSheet">Keep going</button></div>`);
   },
@@ -598,6 +681,7 @@ document.addEventListener('click', ev => {
 document.addEventListener('input', ev => {
   const k = ev.target.dataset.input, v = ev.target.value;
   if (k === 'note') { if (v.trim()) db.notes[ev.target.dataset.date] = v; else delete db.notes[ev.target.dataset.date]; }
+  else if (k === 'wizOther') db.wiz.other = v;
   else if (k && db.act) db.act[k] = v;
   if (k) save();
 });
@@ -606,7 +690,7 @@ document.addEventListener('change', ev => {
   // No redraw here: it would close the phone's date picker.
   if (c === 'pastDate') { db.past.date = ev.target.value; $('#sameDay').textContent = sameDay(db.past); }
   if (c === 'pastTook') { const n = Math.round(Number(ev.target.value)); db.past.tookMin = n > 0 ? Math.min(n, 240) : null; }
-  if (c === 'day') db.profile.days[ev.target.dataset.id] = +ev.target.value;
+  if (c === 'wizType') { db.wiz.per[ev.target.dataset.d].type = ev.target.value; save(); render(); return; }
   if (c) save();
   if (ev.target.name === 'loadType') syncForm();
 });
@@ -676,7 +760,7 @@ navigator.storage?.persist?.();
 // reload into it. Never during a workout or while something is being filled in.
 let updateReady = false;
 function applyUpdate() {
-  if (updateReady && !['session', 'exercise', 'add', 'act', 'day'].includes(route()[0]) && !$('#sheet').open) { updateReady = false; location.reload(); }
+  if (updateReady && !['session', 'exercise', 'add', 'act', 'day', 'setup'].includes(route()[0]) && !$('#sheet').open) { updateReady = false; location.reload(); }
 }
 if ('serviceWorker' in navigator) {
   const sw = navigator.serviceWorker, hadOne = !!sw.controller;
