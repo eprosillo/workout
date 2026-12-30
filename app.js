@@ -1,7 +1,7 @@
 import { freshDb, ACTIVITIES, AREAS, BANDS, CARDIO } from './seed.js';
 import * as L from './logic.js';
 
-const VERSION = 10; // keep in step with CACHE in sw.js
+const VERSION = 11; // keep in step with CACHE in sw.js
 const KEY = 'workout-v1';
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -35,7 +35,6 @@ const stepper = (label, value, act, attrs = '') => `<div class="step"><span>${la
   <button data-act="${act}" data-dir="1" ${attrs} aria-label="More: ${label}">+</button></span></div>`;
 const chip = (text, on, act, attrs = '') => `<button class="chip" aria-pressed="${on}" data-act="${act}" ${attrs}>${esc(text)}</button>`;
 const options = (list, sel) => list.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(sel) ? 'selected' : ''}>${esc(t)}</option>`).join('');
-const ptNote = `<p class="note">Limitations come from your PT. This app doesn’t replace medical advice.</p>`;
 
 let toastT;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2800); }
@@ -186,7 +185,6 @@ const wizScreens = {
     ${z.cardio.length ? dayPicker(z, 'cardio', 'Which days?') : ''}${both.length ? `<p class="note">${listDays(both)} will have strength and cardio. That’s fine if you have the time and energy.</p>` : ''}`; },
   kinds: z => `<h1>What kind of cardio?</h1><p class="soft">Pick one or more. You can change each day at the end.</p><div class="chips" role="group" aria-label="Kinds of cardio">${[...new Set([...CARDIO, ...z.kinds])].map(t => chip(t, z.kinds.includes(t), 'wizKind', `data-t="${esc(t)}"`)).join('')}${chip('Something else', z.isOther, 'wizOther')}</div>
     ${z.isOther ? `<label class="field"><span>What is it?</span><input data-input="wizOther" value="${esc(z.other)}" maxlength="40" autocomplete="off"></label>` : ''}
-    ${z.kinds.some(k => ['Jog', 'Run'].includes(k)) ? '<p class="note">Check with your PT before adding jogging or running.</p>' : ''}
     <h2>How long each time?</h2>${stepper('Minutes', z.min, 'wizMin')}`,
   extra: z => { const rest = wizRest(z); return `<h1>Two last things</h1>${rest.length ? `<h2 id="sq">Add 10 minutes of stretching on your free days?</h2><p class="soft">${listDays(rest)}</p><div class="chips" role="group" aria-labelledby="sq">${chip('Yes', z.stretch, 'wizStretch', 'data-v="1"')}${chip('No', !z.stretch, 'wizStretch', 'data-v=""')}</div>` : '<p class="note">You have no free day. Think about leaving one to rest.</p>'}
     <h2 id="wq">When should it start?</h2><div class="chips" role="group" aria-labelledby="wq">${chip('Today', z.start === 'today', 'wizWhen', 'data-v="today"')}${chip('Next Monday', z.start === 'monday', 'wizWhen', 'data-v="monday"')}</div>`; },
@@ -199,7 +197,7 @@ const wizScreens = {
       return `<div class="item"><b>${DAYS[d]}</b>${id ? `<div class="line" style="--c:var(--main);margin-top:8px"><span>${esc(db.templates[id].name)}</span><span class="soft">Strength</span></div>` : ''}${stretch ? '<div class="line" style="--c:var(--cooldown);margin-top:8px"><span>Stretching</span><span class="soft">10 min</span></div>' : ''}
       ${c ? `<label class="field" style="margin:10px 0 4px"><span class="vh">Cardio on ${DAYS[d]}</span><select data-change="wizType" data-d="${d}">${options([...new Set([c.type, ...kinds])].map(k => [k, k]), c.type)}</select></label>${stepper('Minutes', c.min, 'wizDayMin', `data-d="${d}"`)}` : ''}${!id && !c && !stretch ? '<br><span class="soft">Rest</span>' : ''}</div>`; }).join('')}
     ${adv.backToBack.length ? `<p class="note">You have strength on back-to-back days, starting ${listDays(adv.backToBack)}.</p>` : ''}${adv.restDays ? '' : '<p class="note">There’s no rest day in this week.</p>'}
-    <p class="soft small" style="margin-top:14px">${z.start === 'today' ? 'Starts today' : `Starts ${longDate(nextMonday())}`} and repeats every week. It replaces your current repeating week. One-time plans and everything you’ve logged stay.</p>${ptNote}`; },
+    <p class="soft small" style="margin-top:14px">${z.start === 'today' ? 'Starts today' : `Starts ${longDate(nextMonday())}`} and repeats every week. It replaces your current repeating week. One-time plans and everything you’ve logged stay.</p>`; },
 };
 
 const screens = {
@@ -227,7 +225,7 @@ const screens = {
     ${stepper('Walk minutes', p.walkMin, 'pastWalk')}
     <h2 id="ef">Effort</h2><div class="scale five" role="group" aria-labelledby="ef">${scaleHtml(1, 10, p.effort, 'pastEffort')}</div><div class="ends"><span>Very easy</span><span>All I had</span></div>
     <h2 id="pa">Pain</h2><div class="scale" role="group" aria-labelledby="pa">${scaleHtml(0, 10, p.pain, 'pastPain')}</div><div class="ends"><span>None</span><span>Worst</span></div>
-    ${whatHurtHtml(p, 'pastHurt')}${p.pain >= L.PAIN_STOP ? '<p class="note warn">Consider telling your PT about this before your next workout.</p>' : ''}
+    ${whatHurtHtml(p, 'pastHurt')}
     <p style="margin-top:22px"><button class="btn big" data-act="pastSave" ${missing ? 'disabled' : ''}>Save workout</button></p>${missing ? '<p class="soft small" style="text-align:center">Pick an effort and a pain score to save.</p>' : ''}`;
   },
 
@@ -296,13 +294,12 @@ const screens = {
     <h2 id="ty">Activity</h2><div class="chips" role="group" aria-labelledby="ty">${ACTIVITIES.map(t => chip(t, !a.isOther && a.type === t, 'actType', `data-t="${t}"`)).join('')}${chip('Something else', a.isOther, 'actType', 'data-t=""')}</div>
     ${a.isOther ? `<label class="field"><span>What is it?</span><input data-input="other" value="${esc(a.other)}" maxlength="40" autocomplete="off"></label>` : ''}
     ${!plan && !a.id && !a.timed && !db.going && a.date === now() ? '<button class="btn quiet" data-act="goingFromForm" style="margin-top:16px">Start a timer for it</button><p class="soft small" style="margin-top:10px">Or fill in what you did:</p>' : ''}
-    ${plan && !a.isOther && ['Jog', 'Run'].includes(a.type) ? '<p class="note">Check with your PT before adding jogging or running.</p>' : ''}
     ${plan ? '' : `<label class="field"><span>Date</span><input type="date" data-input="date" value="${a.date}" max="${now()}"></label>`}
     <label class="field"><span>Minutes</span><input type="number" inputmode="numeric" min="1" max="1440" data-input="min" value="${esc(a.min)}"></label>
     ${plan ? `<h2 id="rp">How often?</h2><div class="chips" role="group" aria-labelledby="rp">${chip(`Every ${dow}`, a.repeat, 'actRepeat', 'data-v="1"')}${chip('Just this day', !a.repeat, 'actRepeat', 'data-v=""')}</div>` : `
     ${far && !a.isOther ? `<label class="field"><span>Distance in miles (optional)</span><input type="number" inputmode="decimal" min="0" max="500" step="any" data-input="distance" value="${esc(a.distance ?? '')}"></label>` : ''}
     <h2 id="ef">Effort (optional)</h2><div class="scale five" role="group" aria-labelledby="ef">${scaleHtml(1, 10, a.effort, 'actEffort')}</div><div class="ends"><span>Very easy</span><span>All I had</span></div>
-    <h2 id="pa">Pain (optional)</h2><div class="scale" role="group" aria-labelledby="pa">${scaleHtml(0, 10, a.pain, 'actPain')}</div><div class="ends"><span>None</span><span>Worst</span></div>${a.pain >= L.PAIN_STOP ? '<p class="note warn">Consider telling your PT about this before you do it again.</p>' : ''}`}
+    <h2 id="pa">Pain (optional)</h2><div class="scale" role="group" aria-labelledby="pa">${scaleHtml(0, 10, a.pain, 'actPain')}</div><div class="ends"><span>None</span><span>Worst</span></div>`}
     <div class="stack" style="margin-top:24px"><button class="btn big" data-act="actSave">${plan ? 'Save plan' : 'Save activity'}</button>${a.id ? `<button class="btn danger" data-act="${plan ? 'planRemove' : 'actDelete'}">${plan ? 'Remove from plan' : 'Delete activity'}</button>` : ''}</div>`;
   },
 
@@ -344,7 +341,6 @@ const screens = {
       <h2 id="ef">Effort</h2><div class="scale five" role="group" aria-labelledby="ef">${scale(1, 10, a.effort, 'effort')}</div><div class="ends"><span>Very easy</span><span>All I had</span></div>
       <h2 id="pa">Pain</h2><div class="scale" role="group" aria-labelledby="pa">${scale(0, 10, a.pain, 'pain')}</div><div class="ends"><span>None</span><span>Worst</span></div>
       ${whatHurtHtml(a)}
-      ${a.pain >= L.PAIN_STOP ? `<p class="note warn">Consider telling your PT about this before your next workout.</p>` : ''}
       <div class="grow"></div><div class="stack" style="margin-top:22px"><button class="btn big" data-act="finish" ${a.effort == null || a.pain == null ? 'disabled' : ''}>Save workout</button>
       ${a.effort == null || a.pain == null ? '<p class="soft small" style="text-align:center">Pick an effort and a pain score to save.</p>' : ''}${back}</div>`;
   },
@@ -389,7 +385,7 @@ const screens = {
     return `<h1>Journal</h1>${add}
     ${shown.map(d => `<h2>${niceDate(d)}</h2><ul class="list">${rows.filter(r => r[0] === d).map(r => `<li>${r[2]}</li>`).join('')}</ul>`).join('')}
     ${dates.length > shown.length ? '<p style="margin-top:14px"><button class="btn quiet" data-act="older">Show older</button></p>' : ''}
-    ${pains.length ? `<h2>What has hurt</h2><p class="soft small">Worth showing your PT.</p><ul class="list">${pains.map(r => `<li><div><span><b>${esc(r.name)}</b><small>Last hurt ${niceDate(r.last)}</small></span><span class="end">Hurt ${r.hurt} of ${r.done} ${r.done === 1 ? 'time' : 'times'}${r.latest ? '' : '<br>Fine last time'}</span></div></li>`).join('')}</ul>` : ''}
+    ${pains.length ? `<h2>What has hurt</h2><ul class="list">${pains.map(r => `<li><div><span><b>${esc(r.name)}</b><small>Last hurt ${niceDate(r.last)}</small></span><span class="end">Hurt ${r.hurt} of ${r.done} ${r.done === 1 ? 'time' : 'times'}${r.latest ? '' : '<br>Fine last time'}</span></div></li>`).join('')}</ul>` : ''}
     ${prog.length ? `<h2>Strength progress</h2><p class="soft small">Your best set, first time and latest.</p><ul class="list">${prog.map(p => `<li><div><span><b>${esc(p.name)}</b><small>${p.count} ${p.count === 1 ? 'workout' : 'workouts'}</small></span><span class="end">${p.count > 1 ? `${pt(p.first)}<br><b style="color:var(--ink)">${pt(p.last)}</b>` : pt(p.last)}</span></div></li>`).join('')}</ul>` : ''}`;
   },
 
@@ -406,7 +402,7 @@ const screens = {
     const p = db.profile;
     return `<h1>Profile</h1>
     <h2>Limitations</h2><p class="soft">Turn on the ones your PT set. Exercises that conflict are left out of generated workouts and flagged in yours.</p>
-    <div class="chips">${p.tagList.map(t => chip(t, p.limits.includes(t), 'limit', `data-t="${esc(t)}"`)).join('')}<button class="chip" data-act="addTag">Add another</button></div>${ptNote}
+    <div class="chips">${p.tagList.map(t => chip(t, p.limits.includes(t), 'limit', `data-t="${esc(t)}"`)).join('')}<button class="chip" data-act="addTag">Add another</button></div>
     <h2>Goals</h2><div class="chips">${GOALS.map(g => chip(g, p.goals.includes(g), 'goal', `data-t="${g}"`)).join('')}</div>
     <h2>Equipment</h2><div class="chips">${chip('Bands', p.equipment.includes('bands'), 'equip', 'data-t="bands"')}${chip('Dumbbells', p.equipment.includes('dumbbells'), 'equip', 'data-t="dumbbells"')}</div>
     <h2>Strength days</h2><div class="card"><p>Workout A: ${strengthDays('A')}<br>Workout B: ${strengthDays('B')}</p><button class="btn quiet" data-act="wizStart">Change my week</button>
